@@ -1,0 +1,36 @@
+{% extends 'webroaster/base.html' %}
+{% block content %}
+<p><a href="{% url 'banking:index' %}">Banking &amp; Reconciliation</a></p>
+<h1>Payroll Payments</h1>
+<p><a href="{% url 'banking:workflow' %}">Payroll Run Workflow</a></p>
+{% if eligible or form.is_bound %}
+<p>Select a payroll run from the ERP. Banking uses its saved net pay. Enter the bank details after payment.</p>
+<form method="post">
+  {% csrf_token %}{{ form.as_p }}
+  <button type="submit">Register Payroll Payment</button>
+</form>
+{% else %}
+<p>No unregistered payroll runs with a positive net total are Approved, Paid or Locked.</p>
+{% endif %}
+<h2>Registered Payroll Payments</h2>
+<table>
+  <thead><tr><th>ERP payroll run</th><th>Bank account</th><th>Payment date</th><th>Bank reference</th><th>Net pay (UGX)</th><th>Bank matching</th><th>Export</th></tr></thead>
+  <tbody>
+  {% for payment in page %}
+    <tr>
+      <td>{{ payment.run.period.name }} · Run #{{ payment.run_id }} · {{ payment.run.get_status_display }}</td>
+      <td>{{ payment.account }}</td><td>{{ payment.date }}</td><td>{{ payment.reference }}</td><td>{{ payment.amount }}</td>
+      <td>
+        {% if payment.mode == "batch" %}
+          {% if payment.batch_matched %}Matched{% else %}Awaiting bank match{% endif %}
+        {% else %}
+          {{ payment.matched_lines }} of {{ payment.line_count }} employee debits matched
+        {% endif %}
+      </td>
+      <td><a href="{% url 'banking:payroll_export' payment.pk %}">Reconciliation CSV</a></td>
+    </tr>
+  {% empty %}<tr><td colspan="7">No payroll payments registered.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% include 'banking/pagination.html' %}
+{% endblock %}

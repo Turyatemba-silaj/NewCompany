@@ -1,0 +1,88 @@
+{% extends 'webroaster/base.html' %}
+{% block content %}
+<p><a href="{% url 'banking:index' %}">Transaction Queue</a> · <a href="{% url 'banking:detail' entry.statement_id %}">Statement</a></p>
+<h1>Reconcile Transaction</h1>
+<div style="display:grid;gap:1.5rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))">
+<section aria-label="Bank transaction">
+  <h2>Bank Transaction</h2>
+  <dl>
+    <dt>Account</dt><dd>{{ entry.account }}</dd>
+    <dt>Date</dt><dd>{{ entry.date }}</dd>
+    <dt>Reference</dt><dd>{{ entry.reference }}</dd>
+    <dt>Description</dt><dd>{{ entry.description|default:"—" }}</dd>
+    <dt>Amount</dt><dd>{{ entry.amount }} {{ entry.account.currency }}</dd>
+    <dt>Status</dt><dd>{{ entry.kind|default:"Unmatched" }}</dd>
+    {% if entry.target %}<dt>Linked record</dt><dd>{{ entry.target }}</dd>{% endif %}
+    {% if entry.note %}<dt>Notes</dt><dd>{{ entry.note }}</dd>{% endif %}
+  </dl>
+  {% if entry.kind == "receipt" %}
+    <ul>{% for item in allocations %}<li>{{ item.payment.invoice.invoice_number }} · {{ item.payment.amount }}</li>{% endfor %}</ul>
+    {% if editable and manage %}
+    <form method="post" action="{% url 'banking:action' entry.statement_id %}">
+      {% csrf_token %}<input type="hidden" name="entry" value="{{ entry.pk }}">
+      <label>Void reason <input name="note" maxlength="2000" required></label>
+      <label><input type="checkbox" name="confirm_void" value="yes" required> Remove the ERP payments created for this receipt and return the deposit to the queue</label>
+      <button name="action" value="void_receipt">Void Allocated Receipt</button>
+    </form>
+    {% endif %}
+  {% elif editable and entry.kind %}
+    <form method="post" action="{% url 'banking:action' entry.statement_id %}">
+      {% csrf_token %}<input type="hidden" name="entry" value="{{ entry.pk }}">
+      <label>Undo reason <input name="note" maxlength="2000" required></label>
+      <button name="action" value="unmatch">Undo Resolution</button>
+    </form>
+  {% endif %}
+</section>
+{% if not entry.kind %}
+<section aria-label="ERP matches">
+  <h2>ERP Matches</h2>
+  <form method="get">
+    <label>Search by ERP record ID <input type="number" name="record_id" min="1" value="{{ request.GET.record_id }}"></label>
+    <button type="submit">Search</button>
+  </form>
+  <ul>
+    {% for match in matches %}
+      <li>{{ match.label }} · {{ match.target }} · {{ match.date }} · {{ match.reference|default:"No reference" }}
+        {% if editable %}
+        <form method="post" action="{% url 'banking:action' entry.statement_id %}">
+          {% csrf_token %}<input type="hidden" name="entry" value="{{ entry.pk }}"><input type="hidden" name="target" value="{{ match.target }}">
+          <label>Match note <input name="note" maxlength="2000"></label>
+          <button name="action" value="match">Confirm Match</button>
+        </form>
+        {% endif %}
+      </li>
+    {% empty %}<li>No matching ERP records found.</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+</div>
+{% if editable and not entry.kind %}
+<h2>Record Bank Adjustment</h2>
+<form method="post" action="{% url 'banking:action' entry.statement_id %}">
+  {% csrf_token %}<input type="hidden" name="entry" value="{{ entry.pk }}">
+  <label>Type <select name="kind">{% for key, label in classifications.items %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+  <label>Reason <input name="note" maxlength="2000" required></label>
+  <button name="action" value="classify">Record Adjustment</button>
+</form>
+<h2>Link Internal Transfer</h2>
+{% if transfers %}
+<form method="post" action="{% url 'banking:action' entry.statement_id %}">
+  {% csrf_token %}<input type="hidden" name="entry" value="{{ entry.pk }}">
+  <label>Opposite transaction <select name="peer" required>
+    {% for peer in transfers %}<option value="{{ peer.pk }}">{{ peer.account }} · {{ peer.date }} · {{ peer.reference }} · {{ peer.amount }}</option>{% endfor %}
+  </select></label>
+  <button name="action" value="transfer">Link Both Transactions</button>
+</form>
+{% else %}<p>Import the opposite transaction to link this transfer.</p>{% endif %}
+{% if entry.amount > 0 and entry.account.currency == "UGX" %}
+<h2>Allocate New Customer Receipt</h2>
+<p>Enter invoice numbers and amounts in the same order, separated by commas. All invoices must belong to one client. The amounts must add up to the deposit.</p>
+<form method="post" action="{% url 'banking:action' entry.statement_id %}">
+  {% csrf_token %}<input type="hidden" name="entry" value="{{ entry.pk }}">
+  <label>Invoice numbers <input name="invoices" required maxlength="500"></label>
+  <label>Allocation amounts <input name="amounts" required maxlength="500"></label>
+  <button name="action" value="receipt">Create and Allocate Receipt</button>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}
