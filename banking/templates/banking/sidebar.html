@@ -1,0 +1,32 @@
+{% load banking_menu %}
+{% banking_menu_access request.user as menu %}
+{% if menu.dashboard %}
+{% with route=request.resolver_match.url_name %}
+<details class="nav-group" {% if request.resolver_match.namespace == "banking" %}open{% endif %}>
+    <summary><span class="nav-heading">Banking &amp; Reconciliation</span></summary>
+    <div class="nav-group-items">
+        <a class="nav-link{% if request.resolver_match.namespace == 'banking' and route == 'index' and request.GET.section != 'accounts' %} active{% endif %}" href="{% url 'banking:index' %}">
+            <i class="bi bi-bank" aria-hidden="true"></i><span>Banking Dashboard</span>
+        </a>
+        <a class="nav-link{% if request.resolver_match.namespace == 'banking' and route == 'index' and request.GET.section == 'accounts' %} active{% endif %}" href="{% url 'banking:index' %}?section=accounts#bank-accounts">
+            <i class="bi bi-wallet2" aria-hidden="true"></i><span>Bank Accounts</span>
+        </a>
+        {% if menu.upload %}
+        <a class="nav-link{% if request.resolver_match.namespace == 'banking' and route == 'upload' %} active{% endif %}" href="{% url 'banking:upload' %}">
+            <i class="bi bi-cloud-upload" aria-hidden="true"></i><span>Bank Statement Upload</span>
+        </a>
+        {% endif %}
+        {% if menu.workflow %}
+        <a class="nav-link{% if request.resolver_match.namespace == 'banking' and route == 'workflow' or request.resolver_match.namespace == 'banking' and route == 'workflow_detail' %} active{% endif %}" href="{% url 'banking:workflow' %}">
+            <i class="bi bi-diagram-3" aria-hidden="true"></i><span>Payroll Run Workflow</span>
+        </a>
+        {% endif %}
+        {% if menu.payments %}
+        <a class="nav-link{% if request.resolver_match.namespace == 'banking' and route == 'payroll' %} active{% endif %}" href="{% url 'banking:payroll' %}">
+            <i class="bi bi-cash-stack" aria-hidden="true"></i><span>Payroll Payments</span>
+        </a>
+        {% endif %}
+    </div>
+</details>
+{% endwith %}
+{% endif %}
