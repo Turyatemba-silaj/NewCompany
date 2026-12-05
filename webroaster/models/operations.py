@@ -324,6 +324,10 @@ class Site(models.Model):
     status_reason = models.TextField(blank=True, default="")
     day_shift_guards = models.IntegerField(default=0, validators=[MinValueValidator(0)])
     night_shift_guards = models.IntegerField(default=0, validators=[MinValueValidator(0)])
+    required_supervisor_visits_per_month = models.PositiveIntegerField(
+        default=0,
+        help_text="Agreed supervisor visit target per calendar month; zero uses scheduled visit records only.",
+    )
     guards = models.ManyToManyField('Employee', blank=True, related_name='assigned_sites')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1632,6 +1636,8 @@ class SupervisorVisit(models.Model):
         super().clean()
         if self.supervisor_id and self.supervisor.role not in ("supervisor", "manager", "operations_officer"):
             raise ValidationError("Supervisor visits must be performed by supervisors or operations managers.")
+        if self.status == "completed" and not self.visit_completed_at:
+            raise ValidationError({"visit_completed_at": "Record the time the supervisor visit was completed."})
         if self.visit_completed_at and self.visit_completed_at < self.visit_started_at:
             raise ValidationError("Visit completion cannot be earlier than the start time.")
 

@@ -1,0 +1,168 @@
+{% extends "webroaster/public_base.html" %}
+
+{% block title %}{{ title }}{% endblock %}
+
+{% block content %}
+<section class="section">
+  <article class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div>
+        <h1>{{ title }}</h1>
+        <p>Patrol, checkpoint, supervisor visit, and guard-verification results for sites linked to your account.</p>
+      </div>
+      <form method="post" action="{% url 'webroaster:client_portal_logout' %}">
+        {% csrf_token %}
+        <button class="btn" type="submit">Sign out</button>
+      </form>
+    </div>
+
+    <form method="get" style="display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:18px 0">
+      <label>Reporting month
+        <input type="month" name="reporting_period" value="{{ reporting_period }}">
+      </label>
+      <label>Site
+        <select name="site">
+          <option value="">All your sites</option>
+          {% for site in sites %}
+            <option value="{{ site.pk }}" {% if selected_site_id == site.pk|stringformat:'s' %}selected{% endif %}>
+              {{ site.client.client_name }} — {{ site.site_name }}
+            </option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="btn primary" type="submit">View report</button>
+      <a class="btn" href="?reporting_period={{ reporting_period }}{% if selected_site_id %}&site={{ selected_site_id }}{% endif %}&export=csv">Download CSV</a>
+      <button class="btn" type="button" onclick="window.print()">Print</button>
+    </form>
+    {% for error in period_errors %}<p role="alert">{{ error }}</p>{% endfor %}
+    <p>Patrol requirements are scheduled from active routes and deployments. The site's monthly supervisor-visit target remains required even if a visit was not scheduled; planned visits should also be entered as scheduled records. Cancelled visits are excluded. Open gaps remain listed, with follow-up notes taken from the patrol or supervisor visit record.</p>
+
+    <h2>Agreed patrol routes</h2>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>Client</th><th>Site</th><th>Route</th><th>Interval</th><th>Active checkpoints</th></tr></thead>
+        <tbody>
+          {% for row in site_rows %}
+            {% for configured_route in row.routes %}
+              <tr>
+                <td>{{ row.site.client.client_name }}</td>
+                <td>{{ row.site.site_name }}</td>
+                <td>{{ configured_route.route.route_name }}</td>
+                <td>Every {{ configured_route.route.required_frequency_minutes }} minutes</td>
+                <td>{{ configured_route.checkpoint_count }}</td>
+              </tr>
+            {% empty %}
+              <tr>
+                <td>{{ row.site.client.client_name }}</td>
+                <td>{{ row.site.site_name }}</td>
+                <td colspan="3">No active patrol route configured</td>
+              </tr>
+            {% endfor %}
+          {% empty %}
+            <tr><td colspan="5">No sites are linked to this account.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Agreed supervisor visit targets</h2>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>Client</th><th>Site</th><th>Required visits per month</th></tr></thead>
+        <tbody>
+          {% for row in site_rows %}
+            <tr>
+              <td>{{ row.site.client.client_name }}</td>
+              <td>{{ row.site.site_name }}</td>
+              <td>{{ row.required_supervisor_visits }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="3">No sites are linked to this account.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Monthly requirements</h2>
+    <div style="overflow-x:auto">
+      <table>
+        <thead>
+          <tr>
+            <th>Site</th><th>Requirement</th><th>Required</th><th>Completed / Verified</th><th>Missed / Unverified</th><th>Pending</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in site_rows %}
+            <tr><td rowspan="3">{{ row.site.client.client_name }} — {{ row.site.site_name }}</td><td>Patrols</td><td>{{ row.required_patrols }}</td><td>{{ row.completed_patrols }}</td><td>{{ row.missed_patrols }}</td><td>{{ row.pending_patrols }}</td></tr>
+            <tr><td>Supervisor visits</td><td>{{ row.required_supervisor_visits }}</td><td>{{ row.completed_supervisor_visits }}</td><td>{{ row.missed_supervisor_visits }}</td><td>{{ row.pending_supervisor_visits }}</td></tr>
+            <tr><td>Guard checks</td><td>{{ row.verified_guard_checks|add:row.unverified_guard_checks }}</td><td>{{ row.verified_guard_checks }}</td><td>{{ row.unverified_guard_checks }}</td><td>0</td></tr>
+          {% empty %}
+            <tr><td colspan="6">No sites are linked to this account.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Recorded patrol checkpoints</h2>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>Site</th><th>Route</th><th>Checkpoint</th><th>Recorded at</th><th>Verification method</th></tr></thead>
+        <tbody>
+          {% for row in checkpoint_visit_rows %}
+            <tr>
+              <td>{{ row.site.client.client_name }} — {{ row.site.site_name }}</td>
+              <td>{{ row.route.route_name }}</td>
+              <td>{{ row.checkpoint.checkpoint_name }}</td>
+              <td>{{ row.visited_at }}</td>
+              <td>{{ row.verification_method }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="5">No patrol checkpoint visits were recorded for this reporting month.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Supervisor visits and verification</h2>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>Site</th><th>Visit time</th><th>Supervisor</th><th>Status</th><th>Guard check results</th><th>Visit notes</th></tr></thead>
+        <tbody>
+          {% for row in supervisor_visit_rows %}
+            <tr>
+              <td>{{ row.site.client.client_name }} — {{ row.site.site_name }}</td>
+              <td>{{ row.visit.visit_started_at }}</td>
+              <td>{{ row.visit.supervisor|default:"-" }}</td>
+              <td>{{ row.visit.get_status_display }}</td>
+              <td>{{ row.verification_summary }}</td>
+              <td>{{ row.visit.remarks|default:"-" }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="6">No supervisor visits were scheduled for this reporting month.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Missed requirements and follow-up</h2>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>Site</th><th>Date</th><th>Requirement</th><th>Gap</th><th>Follow-up / notes</th></tr></thead>
+        <tbody>
+          {% for row in follow_up_rows %}
+            <tr>
+              <td>{{ row.site.client.client_name }} — {{ row.site.site_name }}</td>
+              <td>{{ row.occurred_at }}</td>
+              <td>{{ row.requirement }}</td>
+              <td>{{ row.gap }}</td>
+              <td>{{ row.follow_up }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="5">No missed requirements need follow-up for this month.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+{% endblock %}

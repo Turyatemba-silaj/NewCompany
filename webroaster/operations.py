@@ -9,12 +9,13 @@ from xml.etree import ElementTree as ET
 
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.mail import send_mail
 from django.db import transaction
 from django.db.models import Q
-from django.http import HttpResponse, JsonResponse
-from django.shortcuts import get_object_or_404, redirect
+from django.http import Http404, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
 from .access import can_access_model, require_model_access, require_view_access
@@ -23,6 +24,7 @@ from .models import (
     Asset,
     AssetAssignment,
     Attendance,
+    ClientUserAccess,
     Expense,
     Client,
     Contract,
@@ -35,10 +37,12 @@ from .models import (
     Paymee,
     Payment,
     RosterAssignment,
+    PatrolRoute,
     PatrolSession,
     Salary,
     Shift,
     Site,
+    SupervisorVisit,
 )
 from .views import AssetStockGroup, asset_stock_groups, render_page
 
@@ -1465,6 +1469,288 @@ def supervisor_checklist(request):
         "prepared_at": timezone.localtime(),
     }
     return render_page(request, "webroaster/supervisor_checklist.html", context, "deployments")
+
+
+@login_required(login_url="webroaster:client_portal_login")
+def client_service_report(request):
+    client_ids = list(
+        ClientUserAccess.objects.filter(
+            user=request.user,
+            is_active=True,
+            can_view_service_reports=True,
+        )
+        .values_list("client_id", flat=True)
+    )
+    if not client_ids:
+        raise PermissionDenied("Your account is not authorized to view client service reports.")
+
+    today = timezone.localdate()
+    period_value = request.GET.get("reporting_period", "").strip()
+    period_errors = []
+    try:
+        period_start = date.fromisoformat(f"{period_value}-01") if period_value else today.replace(day=1)
+    except ValueError:
+        period_start = today.replace(day=1)
+        period_errors.append("Choose a valid reporting month.")
+    if period_start.month == 12:
+        next_month = period_start.replace(year=period_start.year + 1, month=1, day=1)
+    else:
+        next_month = period_start.replace(month=period_start.month + 1, day=1)
+    period_end = next_month - timedelta(days=1)
+    now = timezone.now()
+
+    sites = Site.objects.filter(client_id__in=client_ids).select_related("client").order_by(
+        "client__client_name", "site_name"
+    )
+    selected_site_id = request.GET.get("site", "").strip()
+    if selected_site_id:
+        try:
+            selected_site_pk = int(selected_site_id)
+        except ValueError:
+            raise Http404("Site not found.")
+        sites = sites.filter(pk=selected_site_pk)
+        if not sites.exists():
+            raise Http404("Site not found.")
+    report_sites = list(sites)
+
+    routes_by_site = {site.pk: [] for site in report_sites}
+    for route in PatrolRoute.objects.filter(site__in=report_sites, is_active=True).prefetch_related("checkpoints"):
+        routes_by_site[route.site_id].append({
+            "route": route,
+            "checkpoint_count": sum(1 for checkpoint in route.checkpoints.all() if checkpoint.is_active),
+        })
+
+    site_rows = {
+        site.pk: {
+            "site": site,
+            "routes": routes_by_site[site.pk],
+            "required_patrols": 0,
+            "completed_patrols": 0,
+            "missed_patrols": 0,
+            "pending_patrols": 0,
+            "missed_checkpoints": 0,
+            "required_supervisor_visits": site.required_supervisor_visits_per_month,
+            "scheduled_supervisor_visit_records": 0,
+            "completed_supervisor_visits": 0,
+            "missed_supervisor_visits": 0,
+            "pending_supervisor_visits": 0,
+            "recorded_missed_supervisor_visits": 0,
+            "verified_guard_checks": 0,
+            "unverified_guard_checks": 0,
+        }
+        for site in report_sites
+    }
+
+    follow_up_rows = []
+    checkpoint_visit_rows = []
+    patrol_sessions = (
+        PatrolSession.objects.filter(
+            site__in=report_sites,
+            started_at__date__range=(period_start, period_end),
+        )
+        .exclude(status="cancelled")
+        .select_related("site", "route")
+        .prefetch_related("route__checkpoints", "checkpoint_visits__checkpoint")
+        .order_by("site__site_name", "started_at")
+    )
+    for session in patrol_sessions:
+        row = site_rows[session.site_id]
+        row["required_patrols"] += 1
+        checkpoints = [checkpoint for checkpoint in session.route.checkpoints.all() if checkpoint.is_active]
+        checkpoint_ids = {checkpoint.pk for checkpoint in checkpoints}
+        visited_ids = {
+            visit.checkpoint_id
+            for visit in session.checkpoint_visits.all()
+            if visit.checkpoint_id in checkpoint_ids
+        }
+        missing_checkpoints = [checkpoint for checkpoint in checkpoints if checkpoint.pk not in visited_ids]
+        is_past_due = session.due_at < now
+        has_patrol_gap = session.status == "missed" or (
+            bool(missing_checkpoints)
+            and (session.status == "completed" or is_past_due)
+        )
+
+        if session.status == "completed" and not missing_checkpoints:
+            row["completed_patrols"] += 1
+        elif has_patrol_gap:
+            row["missed_patrols"] += 1
+        else:
+            row["pending_patrols"] += 1
+        row["missed_checkpoints"] += len(missing_checkpoints) if has_patrol_gap else 0
+        checkpoint_visit_rows.extend({
+            "site": session.site,
+            "route": session.route,
+            "checkpoint": visit.checkpoint,
+            "visited_at": visit.visited_at,
+            "verification_method": visit.get_verification_method_display(),
+        } for visit in session.checkpoint_visits.all())
+
+        if has_patrol_gap:
+            missing_names = ", ".join(checkpoint.checkpoint_name for checkpoint in missing_checkpoints)
+            follow_up_rows.append({
+                "site": session.site,
+                "occurred_at": session.started_at,
+                "requirement": f"Patrol: {session.route.route_name}",
+                "gap": f"Not recorded at checkpoints: {missing_names}" if missing_names else "Patrol was marked missed.",
+                "follow_up": session.remarks.strip() or "Follow-up required; no action note recorded.",
+            })
+
+    supervisor_visits = (
+        SupervisorVisit.objects.filter(
+            site__in=report_sites,
+            visit_started_at__date__range=(period_start, period_end),
+        )
+        .exclude(status="cancelled")
+        .select_related("site", "supervisor")
+        .prefetch_related("guard_verifications")
+        .order_by("site__site_name", "visit_started_at")
+    )
+    supervisor_visit_rows = []
+    for visit in supervisor_visits:
+        row = site_rows[visit.site_id]
+        row["scheduled_supervisor_visit_records"] += 1
+        verifications = list(visit.guard_verifications.all())
+        row["verified_guard_checks"] += sum(1 for item in verifications if item.status != "unverified")
+        row["unverified_guard_checks"] += sum(1 for item in verifications if item.status == "unverified")
+        verification_counts = {}
+        for verification in verifications:
+            status_label = verification.get_status_display()
+            verification_counts[status_label] = verification_counts.get(status_label, 0) + 1
+        is_overdue = visit.visit_started_at < now
+        if visit.status == "completed" and visit.visit_completed_at:
+            row["completed_supervisor_visits"] += 1
+        elif visit.status in ("missed", "completed") or (
+            visit.status in ("scheduled", "in_progress") and is_overdue
+        ):
+            row["recorded_missed_supervisor_visits"] += 1
+            gap = (
+                "Visit is marked completed but has no completion time recorded."
+                if visit.status == "completed"
+                else "Visit was missed or remains incomplete."
+            )
+            follow_up_rows.append({
+                "site": visit.site,
+                "occurred_at": visit.visit_started_at,
+                "requirement": "Supervisor visit",
+                "gap": gap,
+                "follow_up": visit.remarks.strip() or "Follow-up required; no action note recorded.",
+            })
+        else:
+            row["pending_supervisor_visits"] += 1
+        supervisor_visit_rows.append({
+            "site": visit.site,
+            "visit": visit,
+            "verification_count": len(verifications),
+            "verification_summary": "; ".join(
+                f"{status}: {count}" for status, count in verification_counts.items()
+            ) or "No guard checks recorded",
+        })
+
+    for row in site_rows.values():
+        if row["required_supervisor_visits"] == 0:
+            row["required_supervisor_visits"] = row["scheduled_supervisor_visit_records"]
+        unfulfilled_visits = max(
+            row["required_supervisor_visits"] - row["completed_supervisor_visits"],
+            0,
+        )
+        if period_end < today:
+            row["missed_supervisor_visits"] = max(
+                row["recorded_missed_supervisor_visits"],
+                unfulfilled_visits,
+            )
+            row["pending_supervisor_visits"] = 0
+            unrecorded_missed_visits = max(
+                unfulfilled_visits - row["recorded_missed_supervisor_visits"],
+                0,
+            )
+            if unrecorded_missed_visits:
+                follow_up_rows.append({
+                    "site": row["site"],
+                    "occurred_at": timezone.make_aware(datetime.combine(period_end, time.min)),
+                    "requirement": "Supervisor visit target",
+                    "gap": (
+                        f"{unrecorded_missed_visits} of "
+                        f"{row['required_supervisor_visits']} required visits were not completed."
+                    ),
+                    "follow_up": "Follow-up required; no visit or action note was recorded.",
+                })
+        else:
+            row["missed_supervisor_visits"] = row["recorded_missed_supervisor_visits"]
+            row["pending_supervisor_visits"] = max(
+                unfulfilled_visits - row["recorded_missed_supervisor_visits"],
+                0,
+            )
+
+    site_rows = list(site_rows.values())
+    follow_up_rows.sort(key=lambda item: (item["occurred_at"], item["site"].site_name))
+    if request.GET.get("export") == "csv":
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = (
+            f'attachment; filename="client-service-report-{period_start:%Y-%m}.csv"'
+        )
+        writer = csv.writer(response)
+        writer.writerow([
+            "Client", "Site", "Reporting period", "Requirement",
+            "Required", "Completed", "Missed", "Pending", "Follow-up",
+        ])
+        for row in site_rows:
+            site = row["site"]
+            writer.writerow([
+                site.client.client_name,
+                site.site_name,
+                period_start.strftime("%Y-%m"),
+                "Patrols",
+                row["required_patrols"],
+                row["completed_patrols"],
+                row["missed_patrols"],
+                row["pending_patrols"],
+                "; ".join(
+                    f'{item["requirement"]}: {item["gap"]} ({item["follow_up"]})'
+                    for item in follow_up_rows if item["site"].pk == site.pk and item["requirement"].startswith("Patrol:")
+                ),
+            ])
+            writer.writerow([
+                site.client.client_name,
+                site.site_name,
+                period_start.strftime("%Y-%m"),
+                "Supervisor visits",
+                row["required_supervisor_visits"],
+                row["completed_supervisor_visits"],
+                row["missed_supervisor_visits"],
+                row["pending_supervisor_visits"],
+                "; ".join(
+                    f'{item["gap"]} ({item["follow_up"]})'
+                    for item in follow_up_rows
+                    if item["site"].pk == site.pk and item["requirement"].startswith("Supervisor visit")
+                ),
+            ])
+            writer.writerow([
+                site.client.client_name,
+                site.site_name,
+                period_start.strftime("%Y-%m"),
+                "Guard verifications",
+                row["verified_guard_checks"] + row["unverified_guard_checks"],
+                row["verified_guard_checks"],
+                row["unverified_guard_checks"],
+                0,
+                "",
+            ])
+        return response
+
+    return render(request, "webroaster/client_service_report.html", {
+        "title": "Monthly Service Report",
+        "reporting_period": period_start.strftime("%Y-%m"),
+        "period_errors": period_errors,
+        "sites": Site.objects.filter(client_id__in=client_ids).select_related("client").order_by(
+            "client__client_name", "site_name"
+        ),
+        "selected_site_id": selected_site_id,
+        "site_rows": site_rows,
+        "follow_up_rows": follow_up_rows,
+        "checkpoint_visit_rows": checkpoint_visit_rows,
+        "supervisor_visit_rows": supervisor_visit_rows,
+    })
+
 
 def asset_store_report(request):
     require_view_access(request, "asset_store_report")

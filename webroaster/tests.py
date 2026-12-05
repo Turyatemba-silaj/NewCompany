@@ -26,7 +26,7 @@ from .views import get_config
 from .forms_hr import DisciplinaryActionForm, EmployeeForm, PerformanceEvaluationForm
 from .forms_operations import DeploymentForm, SiteForm, SitePostForm
 from .middleware import RequestAuditMiddleware
-from .models import AccessChangeLog, Advance, AdvanceNotification, Attendance, AuditLog, Budget, BudgetNotification, Client, CompanyEvent, Contract, ContractDeliverable, Deployment, DeploymentArea, Disciplinary_Action, DisciplinaryNotification, Employee, Expense, ExpenseNotification, Invoice, InvoiceBillableItem, JobApplication, JobPosting, Leave, LeaveNotification, PatrolCheckpoint, PatrolCheckpointVisit, PatrolRoute, PatrolSession, Paymee, PayrollDeduction, Payment, Performance_Evaluation, GoodsReceivedNote, ProcurementApproval, ProcurementNotification, ProcurementRequisition, PurchaseOrder, Region, RosterAssignment, Salary, SitePost, SupplierInvoice, SupplierPayment, SupplierProformaInvoice, SupplierProformaItemPrice, Shift, Site, Supplier, WebsiteAdvertisement, WebsiteResource, AssociatedLink
+from .models import AccessChangeLog, Advance, AdvanceNotification, Attendance, AuditLog, Budget, BudgetNotification, Client, ClientUserAccess, CompanyEvent, Contract, ContractDeliverable, Deployment, DeploymentArea, Disciplinary_Action, DisciplinaryNotification, Employee, Expense, ExpenseNotification, GuardPresenceVerification, Invoice, InvoiceBillableItem, JobApplication, JobPosting, Leave, LeaveNotification, PatrolCheckpoint, PatrolCheckpointVisit, PatrolRoute, PatrolSession, Paymee, PayrollDeduction, Payment, Performance_Evaluation, GoodsReceivedNote, ProcurementApproval, ProcurementNotification, ProcurementRequisition, PurchaseOrder, Region, RosterAssignment, Salary, SitePost, SupervisorVisit, SupplierInvoice, SupplierPayment, SupplierProformaInvoice, SupplierProformaItemPrice, Shift, Site, Supplier, WebsiteAdvertisement, WebsiteResource, AssociatedLink
 from .hr import notify_disciplinary_employee
 from .operations import build_monthly_roster_matrix, build_supervisor_checklist_rows, default_monthly_roster_period, import_flat_roster, import_matrix_roster, next_roster_period, parse_scheduled_period, read_xlsx_rows, rotating_scheduled_guards, write_monthly_roster_csv
 
@@ -234,6 +234,216 @@ class SitePostCapacityTests(TestCase):
 
         with self.assertRaises(ValidationError):
             self.site.save()
+
+
+class ClientServiceReportTests(TestCase):
+    def setUp(self):
+        self.client_record = Client.objects.create(
+            client_name="Pilot Customer",
+            contact_person="Customer Contact",
+            phone_number="0700000010",
+            email="pilot@example.com",
+            address="Kampala",
+        )
+        self.region = Region.objects.create(region_name="Pilot Customer Region")
+        self.site = Site.objects.create(
+            client=self.client_record,
+            region=self.region,
+            site_name="Pilot Customer HQ",
+            site_address="Kampala",
+            required_supervisor_visits_per_month=2,
+        )
+        self.user = get_user_model().objects.create_user(
+            username="pilot-customer",
+            password="customer-password",
+        )
+        ClientUserAccess.objects.create(
+            user=self.user,
+            client=self.client_record,
+            can_view_service_reports=True,
+        )
+        self.route = PatrolRoute.objects.create(
+            site=self.site,
+            route_name="Perimeter",
+            required_frequency_minutes=60,
+        )
+        self.gate_checkpoint = PatrolCheckpoint.objects.create(
+            route=self.route,
+            checkpoint_name="Main gate",
+            sequence=1,
+        )
+        self.warehouse_checkpoint = PatrolCheckpoint.objects.create(
+            route=self.route,
+            checkpoint_name="Warehouse",
+            sequence=2,
+        )
+
+    def test_customer_can_review_monthly_service_and_follow_up_report(self):
+        now = timezone.now()
+        missed_session = PatrolSession.objects.create(
+            route=self.route,
+            site=self.site,
+            started_at=now - timedelta(hours=4),
+            status="scheduled",
+        )
+        PatrolCheckpointVisit.objects.create(
+            session=missed_session,
+            checkpoint=self.gate_checkpoint,
+            visited_at=now - timedelta(hours=3),
+            verification_method="qr",
+        )
+        completed_session = PatrolSession.objects.create(
+            route=self.route,
+            site=self.site,
+            started_at=now - timedelta(days=1),
+            status="scheduled",
+        )
+        for checkpoint in (self.gate_checkpoint, self.warehouse_checkpoint):
+            PatrolCheckpointVisit.objects.create(
+                session=completed_session,
+                checkpoint=checkpoint,
+                visited_at=now - timedelta(hours=1),
+                verification_method="qr",
+            )
+        SupervisorVisit.objects.create(
+            site=self.site,
+            visit_started_at=now - timedelta(days=2),
+            status="missed",
+            remarks="Return to confirm the warehouse access point.",
+        )
+        completed_visit = SupervisorVisit.objects.create(
+            site=self.site,
+            visit_started_at=now - timedelta(days=1),
+            visit_completed_at=now - timedelta(days=1) + timedelta(minutes=30),
+            status="completed",
+        )
+        guard = Employee.objects.create(
+            first_name="Pilot",
+            last_name="Guard",
+            date_of_birth=date(1990, 1, 1),
+            gender="M",
+            phone_number="0700000012",
+            email="pilot.guard@example.com",
+            address="Kampala",
+            national_id="NIN-PILOT-GUARD",
+            hire_date=date(2020, 1, 1),
+        )
+        GuardPresenceVerification.objects.create(
+            supervisor_visit=completed_visit,
+            guard=guard,
+            site=self.site,
+            status="present",
+            verification_method="supervisor",
+        )
+        reporting_period = timezone.localdate().strftime("%Y-%m")
+
+        login_response = self.client.post(
+            reverse("webroaster:client_portal_login"),
+            {"username": "pilot-customer", "password": "customer-password"},
+        )
+        self.assertRedirects(login_response, reverse("webroaster:client_service_report"))
+
+        response = self.client.get(
+            reverse("webroaster:client_service_report"),
+            {"reporting_period": reporting_period},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Agreed patrol routes")
+        self.assertContains(response, "Main gate")
+        self.assertContains(response, "QR")
+        self.assertContains(response, "Missed requirements and follow-up")
+        self.assertContains(response, "Warehouse")
+        self.assertContains(response, "Return to confirm the warehouse access point.")
+        site_report = response.context["site_rows"][0]
+        self.assertEqual(site_report["required_patrols"], 2)
+        self.assertEqual(site_report["completed_patrols"], 1)
+        self.assertEqual(site_report["missed_patrols"], 1)
+        self.assertEqual(site_report["required_supervisor_visits"], 2)
+        self.assertEqual(site_report["completed_supervisor_visits"], 1)
+        self.assertEqual(site_report["missed_supervisor_visits"], 1)
+        self.assertEqual(site_report["verified_guard_checks"], 1)
+        self.assertContains(response, "Present: 1")
+
+        csv_response = self.client.get(
+            reverse("webroaster:client_service_report"),
+            {"reporting_period": reporting_period, "export": "csv"},
+        )
+
+        self.assertEqual(csv_response.status_code, 200)
+        self.assertIn("text/csv", csv_response["Content-Type"])
+        self.assertIn(b"Return to confirm the warehouse access point.", csv_response.content)
+
+    def test_past_monthly_target_is_reported_as_missed_without_visit_records(self):
+        previous_month = timezone.localdate().replace(day=1) - timedelta(days=1)
+        reporting_period = previous_month.strftime("%Y-%m")
+        self.client.force_login(self.user)
+
+        response = self.client.get(
+            reverse("webroaster:client_service_report"),
+            {"reporting_period": reporting_period},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        site_report = response.context["site_rows"][0]
+        self.assertEqual(site_report["required_supervisor_visits"], 2)
+        self.assertEqual(site_report["missed_supervisor_visits"], 2)
+        self.assertEqual(site_report["pending_supervisor_visits"], 0)
+        self.assertContains(response, "2 of 2 required visits were not completed.")
+
+        csv_response = self.client.get(
+            reverse("webroaster:client_service_report"),
+            {"reporting_period": reporting_period, "export": "csv"},
+        )
+
+        self.assertIn(b"2 of 2 required visits were not completed.", csv_response.content)
+
+    def test_customer_report_is_limited_to_active_site_access(self):
+        other_client = Client.objects.create(
+            client_name="Other Customer",
+            contact_person="Other Contact",
+            phone_number="0700000011",
+            email="other@example.com",
+            address="Entebbe",
+        )
+        other_site = Site.objects.create(
+            client=other_client,
+            region=self.region,
+            site_name="Other Customer Site",
+            site_address="Entebbe",
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("webroaster:client_service_report"))
+        restricted_response = self.client.get(
+            reverse("webroaster:client_service_report"),
+            {"site": other_site.pk},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Pilot Customer HQ")
+        self.assertNotContains(response, "Other Customer Site")
+        self.assertEqual(restricted_response.status_code, 404)
+
+    def test_client_report_requires_login_and_explicit_report_permission(self):
+        anonymous_response = self.client.get(reverse("webroaster:client_service_report"))
+        self.assertEqual(anonymous_response.status_code, 302)
+        self.assertIn(reverse("webroaster:client_portal_login"), anonymous_response.url)
+
+        unauthorized_user = get_user_model().objects.create_user(
+            username="unapproved-customer",
+            password="customer-password",
+        )
+        ClientUserAccess.objects.create(user=unauthorized_user, client=self.client_record)
+        self.client.force_login(unauthorized_user)
+
+        response = self.client.get(reverse("webroaster:client_service_report"))
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_completed_supervisor_visit_requires_a_completion_time(self):
+        with self.assertRaisesMessage(ValidationError, "Record the time the supervisor visit was completed."):
+            SupervisorVisit.objects.create(site=self.site, status="completed")
 
 
 class SiteContractDashboardTests(TestCase):

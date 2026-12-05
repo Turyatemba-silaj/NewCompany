@@ -204,6 +204,10 @@ class ClientUserAccess(models.Model):
     can_view_invoices = models.BooleanField(default=True)
     can_view_incidents = models.BooleanField(default=True)
     can_view_attendance = models.BooleanField(default=True)
+    can_view_service_reports = models.BooleanField(
+        default=False,
+        help_text="Allow the linked user to view monthly reports for this client's sites.",
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
