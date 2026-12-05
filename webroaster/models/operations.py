@@ -376,6 +376,15 @@ class Site(models.Model):
                 raise ValidationError("Total site day shift guards cannot exceed the contract day shift guards.")
             if used_night_guards + self.night_shift_guards > self.contract.night_shift_guards:
                 raise ValidationError("Total site night shift guards cannot exceed the contract night shift guards.")
+        if self.pk:
+            post_totals = self.posts.aggregate(
+                day=models.Sum("required_day_guards"),
+                night=models.Sum("required_night_guards"),
+            )
+            if (post_totals["day"] or 0) > self.day_shift_guards:
+                raise ValidationError("Total site post day guard requirements cannot exceed the site's day shift guards.")
+            if (post_totals["night"] or 0) > self.night_shift_guards:
+                raise ValidationError("Total site post night guard requirements cannot exceed the site's night shift guards.")
 
     def save(self, *args, **kwargs):
         if self.contract_id and not self.client_id:
@@ -472,6 +481,36 @@ class SitePost(models.Model):
 
     def __str__(self):
         return f"{self.site} - {self.post_name}"
+
+    def clean(self):
+        super().clean()
+        if not self.site_id:
+            return
+
+        other_posts = SitePost.objects.filter(site_id=self.site_id).exclude(pk=self.pk)
+        post_totals = other_posts.aggregate(
+            day=models.Sum("required_day_guards"),
+            night=models.Sum("required_night_guards"),
+        )
+        errors = {}
+        day_total = (post_totals["day"] or 0) + self.required_day_guards
+        night_total = (post_totals["night"] or 0) + self.required_night_guards
+        if day_total > self.site.day_shift_guards:
+            errors["required_day_guards"] = (
+                f"Total post day guard requirements cannot exceed the site's "
+                f"{self.site.day_shift_guards} required day guards."
+            )
+        if night_total > self.site.night_shift_guards:
+            errors["required_night_guards"] = (
+                f"Total post night guard requirements cannot exceed the site's "
+                f"{self.site.night_shift_guards} required night guards."
+            )
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
 
     class Meta:
         db_table = "site_posts"

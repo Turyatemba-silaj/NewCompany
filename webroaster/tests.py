@@ -24,9 +24,9 @@ from .forms_base import get_default_shift
 from .forms_finance import AdvanceForm, ExpenseForm, InvoiceForm
 from .views import get_config
 from .forms_hr import DisciplinaryActionForm, EmployeeForm, PerformanceEvaluationForm
-from .forms_operations import DeploymentForm, SiteForm
+from .forms_operations import DeploymentForm, SiteForm, SitePostForm
 from .middleware import RequestAuditMiddleware
-from .models import AccessChangeLog, Advance, AdvanceNotification, Attendance, AuditLog, Budget, BudgetNotification, Client, CompanyEvent, Contract, ContractDeliverable, Deployment, DeploymentArea, Disciplinary_Action, DisciplinaryNotification, Employee, Expense, ExpenseNotification, Invoice, InvoiceBillableItem, JobApplication, JobPosting, Leave, LeaveNotification, PatrolCheckpoint, PatrolCheckpointVisit, PatrolRoute, PatrolSession, Paymee, PayrollDeduction, Payment, Performance_Evaluation, GoodsReceivedNote, ProcurementApproval, ProcurementNotification, ProcurementRequisition, PurchaseOrder, Region, RosterAssignment, Salary, SupplierInvoice, SupplierPayment, SupplierProformaInvoice, SupplierProformaItemPrice, Shift, Site, Supplier, WebsiteAdvertisement, WebsiteResource, AssociatedLink
+from .models import AccessChangeLog, Advance, AdvanceNotification, Attendance, AuditLog, Budget, BudgetNotification, Client, CompanyEvent, Contract, ContractDeliverable, Deployment, DeploymentArea, Disciplinary_Action, DisciplinaryNotification, Employee, Expense, ExpenseNotification, Invoice, InvoiceBillableItem, JobApplication, JobPosting, Leave, LeaveNotification, PatrolCheckpoint, PatrolCheckpointVisit, PatrolRoute, PatrolSession, Paymee, PayrollDeduction, Payment, Performance_Evaluation, GoodsReceivedNote, ProcurementApproval, ProcurementNotification, ProcurementRequisition, PurchaseOrder, Region, RosterAssignment, Salary, SitePost, SupplierInvoice, SupplierPayment, SupplierProformaInvoice, SupplierProformaItemPrice, Shift, Site, Supplier, WebsiteAdvertisement, WebsiteResource, AssociatedLink
 from .hr import notify_disciplinary_employee
 from .operations import build_monthly_roster_matrix, build_supervisor_checklist_rows, default_monthly_roster_period, import_flat_roster, import_matrix_roster, next_roster_period, parse_scheduled_period, read_xlsx_rows, rotating_scheduled_guards, write_monthly_roster_csv
 
@@ -176,6 +176,64 @@ class EmployeeConfigTests(SimpleTestCase):
         self.assertNotIn("deployment_area", config.get("detail_fields", []))
         self.assertIn("current_deployment_area", config.get("fields", []))
         self.assertIn("current_deployment_area", config.get("detail_fields", []))
+
+
+class SitePostCapacityTests(TestCase):
+    def setUp(self):
+        region = Region.objects.create(region_name="Site Post Capacity Region")
+        self.site = Site.objects.create(
+            region=region,
+            site_name="Site Post Capacity Site",
+            site_address="Kampala",
+            day_shift_guards=3,
+            night_shift_guards=2,
+        )
+        self.existing_post = SitePost.objects.create(
+            site=self.site,
+            post_name="Main Gate",
+            required_day_guards=2,
+            required_night_guards=1,
+        )
+
+    def test_site_post_form_cannot_exceed_site_day_or_night_requirements(self):
+        form = SitePostForm(data={
+            "site": self.site.pk,
+            "post_name": "Store",
+            "description": "",
+            "required_day_guards": 2,
+            "required_night_guards": 2,
+            "is_active": True,
+        })
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("required_day_guards", form.errors)
+        self.assertIn("required_night_guards", form.errors)
+
+    def test_site_post_update_excludes_its_existing_requirements(self):
+        form = SitePostForm(
+            data={
+                "site": self.site.pk,
+                "post_name": "Main Gate",
+                "description": "",
+                "required_day_guards": 3,
+                "required_night_guards": 2,
+                "is_active": True,
+            },
+            instance=self.existing_post,
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        self.existing_post.refresh_from_db()
+        self.assertEqual(self.existing_post.required_day_guards, 3)
+        self.assertEqual(self.existing_post.required_night_guards, 2)
+
+    def test_site_cannot_be_saved_below_its_post_guard_totals(self):
+        self.site.day_shift_guards = 1
+        self.site.night_shift_guards = 0
+
+        with self.assertRaises(ValidationError):
+            self.site.save()
 
 
 class SiteContractDashboardTests(TestCase):
