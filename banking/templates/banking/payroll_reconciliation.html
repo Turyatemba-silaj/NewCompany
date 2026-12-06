@@ -1,0 +1,84 @@
+{% extends "webroaster/base.html" %}
+{% block content %}
+<p><a href="{% url 'banking:workflow_detail' workflow.pk %}">Back to Payroll Run #{{ run.pk }}</a></p>
+<h1>Payroll Reconciliation</h1>
+<p>{{ run.period }} · {{ workflow.period_start }} to {{ workflow.period_end }} · {{ workflow.get_stage_display }}</p>
+<p>Compare the calculated payable shifts and rate with the current attendance records. Any changes since calculation are flagged below.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Employee number</th>
+      <th>Employee</th>
+      <th>Payable shifts</th>
+      <th>Rate (UGX)</th>
+      <th>Net pay (UGX)</th>
+      <th>Exceptions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for line in lines %}
+    <tr>
+      <td>{{ line.salary.employee.employee_number }}</td>
+      <td>{{ line.salary.employee }}</td>
+      <td>
+        {{ line.display_payable_shifts }}
+        {% if line.shifts_snapshot_available and line.current_payable_shifts != line.payable_shifts %}
+          <br><small>Current attendance: {{ line.current_payable_shifts }}</small>
+        {% endif %}
+      </td>
+      <td>{{ line.display_rate }}</td>
+      <td>{{ line.net }}</td>
+      <td>
+        {% for exception in line.exceptions %}<div>{{ exception }}</div>{% empty %}-{% endfor %}
+      </td>
+    </tr>
+    <tr>
+      <td colspan="6">
+        <details>
+          <summary>Attendance records ({{ line.attendance_records|length }}) for {{ line.salary.employee.employee_number }}</summary>
+          <table>
+            <thead>
+              <tr>
+                <th>Shift date</th>
+                <th>Shift</th>
+                <th>Scheduled guard</th>
+                <th>Actual guard</th>
+                <th>Site</th>
+                <th>Payable shift</th>
+                <th>Exceptions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for attendance in line.attendance_records %}
+              <tr>
+                <td>{{ attendance.date }}</td>
+                <td>{% if attendance.shift %}{{ attendance.shift.get_shift_type_display }}{% else %}—{% endif %}</td>
+                <td>{{ attendance.scheduled_guard|default:"-" }}</td>
+                <td>{{ attendance.attended_guard|default:"-" }}</td>
+                <td>{{ attendance.site|default:"-" }}</td>
+                <td>{% if attendance.payable_for_employee %}Yes{% else %}No{% endif %}</td>
+                <td>{% for exception in attendance.exceptions %}<div>{{ exception }}</div>{% empty %}-{% endfor %}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="7">No attendance records for this employee during the payroll period.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </details>
+      </td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="6">No employees in this payroll run.</td></tr>
+    {% endfor %}
+  </tbody>
+  <tfoot>
+    <tr><th colspan="4">Payroll net total</th><td>{{ run.total_net }}</td><td></td></tr>
+  </tfoot>
+</table>
+{% if can_approve %}
+<form method="post" action="{% url 'banking:workflow_action' workflow.pk %}">
+  {% csrf_token %}
+  <button name="action" value="approve">Approve Payment</button>
+</form>
+{% endif %}
+{% endblock %}

@@ -85,6 +85,7 @@ from webroaster.access import (
     require_view_access,
     role_group_permission_queryset,
 )
+from webroaster.client_notifications import notify_expiring_contracts
 from webroaster.models import (
     Advance,
     AuditLog,
@@ -174,7 +175,7 @@ MODEL_CONFIGS = {
     "clients": {"model": Client, "form": ClientForm, "title": "Clients", "icon": "CL", "fields": ["client_id", "client_name", "contact_person", "phone_number", "email"], "detail_fields": ["client_id", "client_name", "contact_person", "phone_number", "email", "address"]},
     "contracts": {"model": Contract, "form": ContractForm, "title": "Contracts", "icon": "CT", "fields": ["contract_id", "contract_number", "client", "client_name", "day_shift_guards", "night_shift_guards", "number_of_guards", "remaining_guards", "rate_per_guard", "contract_value"], "detail_fields": ["contract_id", "contract_number", "client", "client_name", "contact_person", "phone_number", "email", "address", "contract_start_date", "contract_end_date", "number_of_sites", "day_shift_guards", "night_shift_guards", "number_of_guards", "site_required_guards", "remaining_guards", "rate_per_guard", "guard_contract_value", "deliverables_value", "contract_value", "contract_display_status"]},
     "regions": {"model": Region, "form": RegionForm, "title": "Regions", "icon": "RG", "fields": ["region_id", "region_name", "description"], "required_only": False},
-    "sites": {"model": Site, "form": SiteForm, "title": "Sites", "icon": "ST", "fields": ["site_id", "site_code", "region", "client", "contract", "site_name", "status", "status_reason", "site_address", "day_shift_guards", "night_shift_guards", "number_of_guards"], "detail_fields": ["site_id", "site_code", "region", "client", "contract", "site_name", "status", "status_reason", "site_address", "day_shift_guards", "night_shift_guards", "number_of_guards"], "required_only": False},
+    "sites": {"model": Site, "form": SiteForm, "title": "Sites", "icon": "ST", "fields": ["site_id", "site_code", "region", "client", "contract", "site_name", "status", "status_reason", "site_address", "day_shift_guards", "night_shift_guards", "required_supervisor_visits_per_month", "number_of_guards"], "detail_fields": ["site_id", "site_code", "region", "client", "contract", "site_name", "status", "status_reason", "site_address", "day_shift_guards", "night_shift_guards", "required_supervisor_visits_per_month", "number_of_guards"], "required_only": False},
     "shifts": {"model": Shift, "form": ShiftForm, "title": "Shifts", "icon": "SH", "fields": ["shift_type", "start_time", "end_time", "hours_per_shift"]},
     "assets": {"model": Asset, "form": AssetForm, "title": "Assets", "icon": "AS", "fields": ["asset_type", "asset_name", "make", "model", "asset_number", "number_plate", "condition", "quantity", "assets_issued_out", "stock_balance", "low_stock_message"], "detail_fields": ["asset_id", "asset_type", "asset_name", "make", "model", "asset_number", "engine_number", "chassis_number", "number_plate", "police_number", "color", "size", "condition", "storage_location", "quantity", "assets_issued_out", "stock_balance", "low_stock_message", "notes", "created_at", "updated_at"], "required_only": False},
     "asset-assignments": {"model": AssetAssignment, "form": AssetAssignmentForm, "title": "Asset Assignments", "icon": "AA", "fields": ["asset", "quantity", "assigned_to", "issued_by", "received_by", "assigned_date", "status", "accountability_status"], "detail_fields": ["assignment_id", "asset", "quantity", "assigned_to", "guard", "driver", "site", "deployment", "issued_by", "received_by", "assigned_date", "acknowledged_at", "return_date", "status", "accountability_status", "condition_issued", "condition_returned", "notes", "accountability_notes", "created_at", "updated_at"], "entry_fields": ["asset", "quantity", "guard", "driver", "site", "deployment", "issued_by", "received_by", "assigned_date", "return_date", "status", "condition_issued", "condition_returned", "notes", "accountability_notes"], "required_only": False},
@@ -249,7 +250,7 @@ MODEL_CONFIGS = {
     "invoices": {"model": Invoice, "form": InvoiceForm, "title": "Invoices", "icon": "IV", "fields": ["invoice_number", "contract", "client", "invoiced_site_count", "invoice_date", "due_date", "deployed_guards", "rate_per_guard", "contract_amount", "tax_amount", "total_amount", "status"], "detail_fields": ["invoice_number", "contract", "client", "invoiced_sites", "invoice_date", "due_date", "billing_start_date", "billing_end_date", "description", "deployed_guards", "rate_per_guard", "contract_amount", "tax_rate", "tax_amount", "total_amount", "status", "created_at", "updated_at"], "entry_fields": ["contract", "sites", "billable_products", "invoice_date", "due_date", "billing_start_date", "billing_end_date", "tax_rate", "status"], "required_only": False},
     "invoice-item-prices": {"model": InvoiceBillableItemPrice, "form": InvoiceBillableItemPriceForm, "title": "Provisional Item Prices", "icon": "IP", "fields": ["item_name", "unit_price", "taxable", "active"], "detail_fields": ["item_name", "unit_price", "taxable", "active", "created_at", "updated_at"], "entry_fields": ["item_name", "unit_price", "taxable", "active"], "required_only": False},
     "paymees": {"model": Paymee, "form": PaymeeForm, "title": "Receivables", "icon": "PY", "fields": ["invoice", "client", "total_amount", "amount_paid", "balance_amount", "due_date", "aging_days", "status"], "detail_fields": ["invoice", "client", "total_amount", "amount_paid", "balance_amount", "overpaid_amount", "due_date", "last_payment_date", "aging_days", "payment_terms", "currency", "status", "created_at", "updated_at"], "entry_fields": ["invoice", "payment_terms", "currency"], "required_only": False, "managed_table": True, "managed_message": "Receivables are captured automatically from payment records."},
-    "payments": {"model": Payment, "form": PaymentForm, "title": "Payments", "icon": "PM", "fields": ["invoice", "payment_date", "amount", "payment_method"]},
+    "payments": {"model": Payment, "form": PaymentForm, "title": "Payments", "icon": "PM", "fields": ["invoice", "payment_date", "amount", "payment_method", "transaction_ref"], "detail_fields": ["invoice", "payment_date", "amount", "payment_method", "transaction_ref", "remarks"], "entry_fields": ["invoice", "payment_date", "amount", "payment_method", "transaction_ref", "remarks"], "required_only": False},
     "budgets": {"model": Budget, "form": BudgetForm, "title": "Budgets", "icon": "BG", "fields": ["budget_code", "budget_title", "department", "fiscal_year", "requested_amount", "allocated_amount", "spent_amount", "remaining_amount", "utilization_rate", "approval_status"], "detail_fields": ["budget_code", "budget_title", "department", "budget_category", "fiscal_year", "period_start", "period_end", "requested_amount", "allocated_amount", "spent_amount", "remaining_amount", "utilization_rate", "low_balance_threshold", "requested_by", "verified_by", "approved_by", "verification_status", "approval_status", "approved_at", "created_at", "updated_at"], "entry_fields": ["budget_title", "department", "budget_category", "fiscal_year", "period_start", "period_end", "requested_amount", "allocated_amount", "low_balance_threshold", "requested_by", "verified_by", "approved_by", "verification_status", "approval_status"], "required_only": False},
     "expenses": {"model": Expense, "form": ExpenseForm, "title": "Expenses", "icon": "EX", "fields": ["expense_code", "requisition_title", "budget", "requested_amount", "amount", "variance_amount", "expense_date", "requested_by", "approval_status", "accountability_status"], "detail_fields": ["expense_code", "requisition_title", "budget", "category", "requested_amount", "amount", "variance_amount", "expense_date", "payment_method", "description", "receipt_reference", "requested_by", "spent_by", "verified_by", "approved_by", "verification_status", "approval_status", "status", "accountability_status", "approved_at", "accountability_due_at", "accounted_at", "recorded_at", "created_at", "updated_at"], "entry_fields": ["budget", "requisition_title", "category", "requested_amount", "expense_date", "payment_method", "requested_by", "verified_by", "approved_by", "verification_status", "approval_status", "amount", "description", "receipt_reference", "spent_by", "status"], "required_only": False},
     "suppliers": {"model": Supplier, "form": SupplierForm, "title": "Suppliers", "icon": "SP", "fields": ["supplier_code", "supplier_name", "contact_person", "phone_number", "email", "status"], "detail_fields": ["supplier_code", "supplier_name", "contact_person", "phone_number", "email", "address", "tax_identification_number", "bank_name", "bank_account_name", "bank_account_number", "status", "due_diligence_notes", "created_at", "updated_at"], "entry_fields": ["supplier_name", "contact_person", "phone_number", "email", "address", "tax_identification_number", "bank_name", "bank_account_name", "bank_account_number", "status", "due_diligence_notes"], "required_only": False},
@@ -658,6 +659,34 @@ def daily_count_rows(model, date_field, days=7):
 def home(request):
     if user_allowed_models(request.user) is not None:
         return redirect_to_first_allowed_module(request.user)
+    today = timezone.localdate()
+    expiry_cutoff = today + timedelta(days=Contract.EXPIRY_NOTICE_DAYS)
+    notification_failures = notify_expiring_contracts(request, today)
+    for failure in notification_failures:
+        messages.warning(request, failure)
+    expiring_contracts = Contract.objects.select_related("client").exclude(
+        contract_status="terminated",
+    ).filter(
+        contract_start_date__lte=today,
+        contract_end_date__range=(today, expiry_cutoff),
+    ).order_by("contract_end_date", "contract_number")
+    expired_contracts = Contract.objects.select_related("client").exclude(
+        contract_status="terminated",
+    ).filter(contract_end_date__lt=today).order_by("-contract_end_date", "contract_number")
+    expiring_contract_rows = [
+        {
+            "contract": contract,
+            "days_remaining": (contract.contract_end_date - today).days,
+        }
+        for contract in expiring_contracts[:5]
+    ]
+    expired_contract_rows = [
+        {
+            "contract": contract,
+            "days_expired": (today - contract.contract_end_date).days,
+        }
+        for contract in expired_contracts[:5]
+    ]
     dashboard_departments = build_department_cards(request.user)
     total_records = sum(department["total"] for department in dashboard_departments)
     active_clients = Client.objects.filter(contracts__contract_status="active").distinct().count()
@@ -772,6 +801,10 @@ def home(request):
         "quick_actions": quick_actions,
         "recent_incidents": recent_incidents,
         "recent_payments": recent_payments,
+        "expiring_contract_count": expiring_contracts.count(),
+        "expired_contract_count": expired_contracts.count(),
+        "expiring_contract_rows": expiring_contract_rows,
+        "expired_contract_rows": expired_contract_rows,
         "department_pie": department_pie,
         "department_pie_style": department_pie_style,
         "severity_pie": severity_pie,

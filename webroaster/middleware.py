@@ -31,7 +31,7 @@ class VercelConfigurationMiddleware:
 
 
 class PasswordExpiryMiddleware:
-    """Forces staff users to change passwords every 90 days or after admin reset."""
+    """Enforces staff password expiry and client portal temporary-password resets."""
 
     EXEMPT_PATHS = (
         "/staff/login/",
@@ -39,6 +39,9 @@ class PasswordExpiryMiddleware:
         "/staff/forgot-password/",
         "/staff/password-expired/",
         "/staff/set-password/",
+        "/client/login/",
+        "/client/logout/",
+        "/client/forgot-password/",
         "/static/",
         "/media/",
     )
@@ -53,11 +56,20 @@ class PasswordExpiryMiddleware:
         return self.get_response(request)
 
     def should_redirect(self, request, user):
-        if not user or not user.is_authenticated or not user.is_staff:
+        if not user or not user.is_authenticated:
             return False
         if any(request.path.startswith(path) for path in self.EXEMPT_PATHS):
             return False
+        is_client_portal_user = (
+            not user.is_staff
+            and not user.is_superuser
+            and user.client_access.filter(is_active=True).exists()
+        )
+        if not user.is_staff and not is_client_portal_user:
+            return False
         profile, _created = UserPasswordProfile.objects.get_or_create(user=user)
+        if is_client_portal_user and not user.is_staff:
+            return profile.force_password_change
         return profile.is_expired
 
 class RequestAuditMiddleware:

@@ -1,0 +1,26 @@
+{% extends "webroaster/public_base.html" %}
+
+{% block title %}Client Portal Login | NewCompany{% endblock %}
+
+{% block content %}
+<section class="section">
+  <article class="card" style="max-width:480px;margin:0 auto;">
+    <h1>Client Portal Login</h1>
+    <p>Sign in using the contact email or login ID on your client account and the password provided by your administrator or set from your invitation.</p>
+    <p>If you are signed in to a staff account in this browser, signing in here switches to your separate client account.</p>
+    <form method="post" class="form-grid">
+      {% csrf_token %}
+      {% if form.non_field_errors %}<div class="form-row full" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+      <div class="form-row full">
+        {{ form.username.label_tag }}{{ form.username }}{{ form.username.errors }}
+      </div>
+      <div class="form-row full">
+        {{ form.password.label_tag }}{{ form.password }}{{ form.password.errors }}
+      </div>
+      <div class="form-row full"><button class="btn primary" type="submit">Sign in</button></div>
+      <div class="form-row full"><a href="{% url 'webroaster:client_forgot_password' %}">Forgot your password?</a></div>
+      <input type="hidden" name="next" value="{{ next }}">
+    </form>
+  </article>
+</section>
+{% endblock %}

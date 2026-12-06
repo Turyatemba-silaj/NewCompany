@@ -1,0 +1,27 @@
+{% extends 'webroaster/base.html' %}
+{% block content %}
+<p><a href="{% url 'banking:index' %}">Banking &amp; Reconciliation</a></p>
+<h1>Import Statement</h1>
+<p>Use CSV columns <code>date,reference,description,amount</code>. Enter dates as YYYY-MM-DD and use a unique transaction reference per account. Credits are positive and debits are negative.</p>
+<form method="post" enctype="multipart/form-data">
+  {% csrf_token %}
+  {{ form.as_p }}
+  {% if token %}
+    <input type="hidden" name="token" value="{{ token }}">
+    <p>Select the same CSV again to confirm this preview.</p>
+    <button name="action" value="confirm">Confirm Import</button>
+  {% endif %}
+  <button name="action" value="preview">Preview CSV</button>
+</form>
+{% if errors %}
+<ul role="alert">{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+{% endif %}
+{% if rows %}
+<h2>Preview</h2>
+<p>Showing {{ rows|length }} of {{ row_count }} parsed transactions.</p>
+<table>
+  <thead><tr><th>Date</th><th>Reference</th><th>Description</th><th>Amount</th></tr></thead>
+  <tbody>{% for row in rows %}<tr><td>{{ row.date }}</td><td>{{ row.reference }}</td><td>{{ row.description }}</td><td>{{ row.amount }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+{% endblock %}

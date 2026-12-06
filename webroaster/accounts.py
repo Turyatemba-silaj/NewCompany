@@ -1,4 +1,5 @@
 import logging
+import secrets
 from smtplib import SMTPException
 
 from django.conf import settings
@@ -6,8 +7,10 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model, update_session_auth_hash
 from django.contrib.auth.forms import SetPasswordForm
 from django.contrib.auth.tokens import default_token_generator
+from django.contrib.auth.views import LoginView
 from django.core.exceptions import PermissionDenied
 from django.core.mail import send_mail
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -21,11 +24,33 @@ from .access import (
     sync_role_groups,
 )
 from .forms_accounts import AdminUserCreationForm, ForgotPasswordRequestForm, PasswordExpiredChangeForm
-from .models import Employee, UserPasswordProfile
+from .forms_client_portal import (
+    ClientPortalAccountForm,
+    ClientPortalAuthenticationForm,
+    ClientPortalForgotPasswordForm,
+)
+from .models import ClientUserAccess, Employee, UserPasswordProfile
 from .user_access_editor import edit_user_access
 from .views import render_page
 
 logger = logging.getLogger(__name__)
+
+
+class ClientPortalLoginView(LoginView):
+    template_name = "webroaster/client_portal_login.html"
+    authentication_form = ClientPortalAuthenticationForm
+    redirect_authenticated_user = False
+    next_page = "webroaster:client_service_report"
+
+    def dispatch(self, request, *args, **kwargs):
+        if (
+            request.user.is_authenticated
+            and not request.user.is_staff
+            and not request.user.is_superuser
+            and request.user.client_access.filter(is_active=True).exists()
+        ):
+            return redirect("webroaster:client_service_report")
+        return super().dispatch(request, *args, **kwargs)
 
 
 class AccountEmailDeliveryError(Exception):
@@ -45,6 +70,8 @@ def _employee_account_maps():
 
 
 def _matched_employee_for_user(user, by_email, by_employee_number):
+    if user.client_access.exists():
+        return None
     email_key = (user.email or "").strip().lower()
     username_key = (user.username or "").strip().lower()
     if email_key and email_key in by_email:
@@ -52,6 +79,66 @@ def _matched_employee_for_user(user, by_email, by_employee_number):
     if username_key and username_key in by_employee_number:
         return by_employee_number[username_key]
     return None
+
+
+def provision_client_portal_account(client):
+    User = get_user_model()
+    email = (client.email or "").strip()
+    matching_users = list(
+        User.objects.filter(
+            email__iexact=email,
+            is_staff=False,
+            is_superuser=False,
+            client_access__isnull=False,
+        ).distinct()[:2]
+    )
+    if len(matching_users) > 1:
+        return None, "duplicate_accounts"
+
+    contact_parts = (client.contact_person or "").strip().split(maxsplit=1)
+    first_name = contact_parts[0] if contact_parts else ""
+    last_name = contact_parts[1] if len(contact_parts) > 1 else ""
+    try:
+        with transaction.atomic():
+            if matching_users:
+                user = User.objects.select_for_update().get(pk=matching_users[0].pk)
+                user.email = email
+                user.first_name = first_name
+                user.last_name = last_name
+                user.is_active = True
+                user.save(update_fields=["email", "first_name", "last_name", "is_active"])
+            else:
+                username = f"client-{client.pk}"
+                while User.objects.filter(username__iexact=username).exists():
+                    username = f"client-{client.pk}-{secrets.token_hex(4)}"
+                user = User.objects.create_user(
+                    username=username,
+                    email=email,
+                    first_name=first_name,
+                    last_name=last_name,
+                    password=None,
+                )
+
+            access, _created = ClientUserAccess.objects.get_or_create(
+                user=user,
+                client=client,
+            )
+            access.contract = None
+            access.can_view_all_contracts = True
+            access.can_view_service_reports = True
+            access.can_view_invoices = True
+            access.is_active = True
+            access.save(update_fields=[
+                "contract",
+                "can_view_all_contracts",
+                "can_view_service_reports",
+                "can_view_invoices",
+                "is_active",
+                "updated_at",
+            ])
+    except IntegrityError:
+        return None, "account_changed"
+    return user, None
 
 
 def password_profile_for(user):
@@ -73,9 +160,17 @@ def _password_management_rows():
     User = get_user_model()
     by_email, by_employee_number = _employee_account_maps()
     rows = []
-    users = User.objects.prefetch_related("groups__permissions", "user_permissions").order_by("username", "id")
+    users = User.objects.prefetch_related(
+        "groups__permissions",
+        "user_permissions",
+        "client_access__client",
+    ).order_by("username", "id")
     for user in users:
         employee = _matched_employee_for_user(user, by_email, by_employee_number)
+        client_accesses = [
+            access for access in user.client_access.all()
+            if access.is_active
+        ]
         groups = ", ".join(group.name for group in user.groups.all()) or "No role group"
         permission_names = sorted({
             permission.name
@@ -90,6 +185,10 @@ def _password_management_rows():
                 "groups": groups,
                 "permissions": permissions,
                 "employee": employee,
+                "client_names": ", ".join(
+                    access.client.client_name for access in client_accesses
+                ),
+                "is_client_account": bool(client_accesses),
                 "employee_status": employee.get_status_display() if employee else "No linked employee",
                 "is_terminated_staff": bool(employee and employee.status == "terminated"),
                 "password_profile": profile,
@@ -144,6 +243,7 @@ def send_account_password_link(request, user, *, invitation=False):
             "link": link,
             "company_name": getattr(settings, "COMPANY_NAME", "NewCompany"),
             "invitation": invitation,
+            "client_portal": user.client_access.exists(),
         },
     )
     subject = (
@@ -174,6 +274,7 @@ def password_management(request):
 
     sync_role_groups()
     create_user_form = AdminUserCreationForm()
+    create_client_account_form = ClientPortalAccountForm()
 
     if request.method == "POST" and request.POST.get("action") == "deactivate_terminated":
         changed = _deactivate_terminated_staff_accounts()
@@ -199,6 +300,30 @@ def password_management(request):
             return redirect("webroaster:password_management")
         messages.error(request, "User account was not created. Review the highlighted fields.")
 
+    if request.method == "POST" and request.POST.get("action") == "create_client_account":
+        create_client_account_form = ClientPortalAccountForm(request.POST)
+        if create_client_account_form.is_valid():
+            client = create_client_account_form.cleaned_data["client"]
+            user, error = provision_client_portal_account(client)
+            error_messages = {
+                "duplicate_accounts": "More than one client portal account uses this contact email; resolve the duplicates first.",
+                "account_changed": "The client account changed during setup. Reload and retry.",
+            }
+            if error:
+                create_client_account_form.add_error(None, error_messages[error])
+            else:
+                user.set_password(create_client_account_form.cleaned_data["temporary_password"])
+                user.save(update_fields=["password"])
+                password_profile_for(user).mark_changed(admin_reset=True, force_change=True)
+                messages.success(
+                    request,
+                    f"Client login ready for {client.contact_person} ({user.email}). "
+                    f"Login ID: {user.username}. Temporary password: "
+                    f"{create_client_account_form.cleaned_data['temporary_password']}. "
+                    "Share it privately; the client must change it at first login.",
+                )
+                return redirect("webroaster:password_management")
+
     role_permission_options = {}
     for group in create_user_form.fields["groups"].queryset:
         permissions = role_group_permission_queryset(group).select_related("content_type").order_by("content_type__model", "codename")
@@ -211,6 +336,7 @@ def password_management(request):
     context = {
         "rows": rows,
         "create_user_form": create_user_form,
+        "create_client_account_form": create_client_account_form,
         "role_permission_options": role_permission_options,
         "total_users": len(rows),
         "active_users": sum(1 for row in rows if row["user"].is_active),
@@ -282,6 +408,12 @@ def password_expired(request):
         profile.mark_changed(force_change=False)
         update_session_auth_hash(request, request.user)
         messages.success(request, "Your password has been updated.")
+        if (
+            not request.user.is_staff
+            and not request.user.is_superuser
+            and request.user.client_access.filter(is_active=True).exists()
+        ):
+            return redirect("webroaster:client_service_report")
         return redirect("webroaster:home")
     context = {
         "form": form,
@@ -314,6 +446,31 @@ def forgot_password(request):
     return render(request, "webroaster/forgot_password.html", {"form": form, "title": "Forgot Password"})
 
 
+def client_forgot_password(request):
+    form = ClientPortalForgotPasswordForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        email = form.cleaned_data["email"].strip()
+        users = get_user_model().objects.filter(
+            email__iexact=email,
+            is_active=True,
+            client_access__is_active=True,
+        ).distinct()
+        for user in users:
+            try:
+                send_account_password_link(request, user)
+            except AccountEmailDeliveryError:
+                logger.info("Client portal password reset email was not delivered.")
+        messages.info(
+            request,
+            "If an active client portal account uses that email, a password reset link was requested. Contact your account representative if it does not arrive.",
+        )
+        return redirect("webroaster:client_forgot_password")
+    return render(request, "webroaster/client_forgot_password.html", {
+        "form": form,
+        "title": "Client Portal Password Reset",
+    })
+
+
 def invitation_set_password(request, uidb64, token):
     User = get_user_model()
     try:
@@ -335,6 +492,8 @@ def invitation_set_password(request, uidb64, token):
         form.save()
         password_profile_for(user).mark_changed(force_change=False)
         messages.success(request, "Your password has been set. You can now sign in.")
+        if user.client_access.filter(is_active=True).exists():
+            return redirect("webroaster:client_portal_login")
         return redirect("webroaster:login")
     return render(
         request,

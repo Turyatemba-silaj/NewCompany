@@ -1,10 +1,12 @@
 Hello {{ user.get_full_name|default:user.username }},
 
-{% if invitation %}A NewCompany staff account has been created for you.{% else %}A password reset was requested for your NewCompany staff account.{% endif %}
+{% if invitation %}{% if client_portal %}A NewCompany client portal account has been created for you.{% else %}A NewCompany staff account has been created for you.{% endif %}{% else %}A password reset was requested for your NewCompany account.{% endif %}
 
 Set your password using this secure link:
 {{ link }}
 
-If you did not expect this message, contact your system administrator.
+{% if client_portal %}After setting your password, sign in with this contact email address: {{ user.email }}.{% endif %}
+
+{% if client_portal %}If you did not expect this message, contact your NewCompany account representative.{% else %}If you did not expect this message, contact your system administrator.{% endif %}
 
 NewCompany

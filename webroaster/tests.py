@@ -1,5 +1,6 @@
 ﻿import csv
 import io
+from zipfile import ZipFile
 from tempfile import TemporaryDirectory
 from datetime import date, time, timedelta
 from decimal import Decimal
@@ -7,15 +8,18 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
+from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import ValidationError
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.db import IntegrityError, transaction
 from django.forms import modelformset_factory
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from urllib.parse import urlsplit
 
 from .access import can_access_model, change_group_permissions, change_user_access, sync_role_group_permissions, user_allowed_models
 from .accounts import AccountEmailDeliveryError, send_account_password_link
@@ -24,9 +28,9 @@ from .forms_base import get_default_shift
 from .forms_finance import AdvanceForm, ExpenseForm, InvoiceForm
 from .views import get_config
 from .forms_hr import DisciplinaryActionForm, EmployeeForm, PerformanceEvaluationForm
-from .forms_operations import DeploymentForm, SiteForm
+from .forms_operations import DeploymentForm, SiteForm, SitePostForm
 from .middleware import RequestAuditMiddleware
-from .models import AccessChangeLog, Advance, AdvanceNotification, Attendance, AuditLog, Budget, BudgetNotification, Client, CompanyEvent, Contract, ContractDeliverable, Deployment, DeploymentArea, Disciplinary_Action, DisciplinaryNotification, Employee, Expense, ExpenseNotification, Invoice, InvoiceBillableItem, JobApplication, JobPosting, Leave, LeaveNotification, PatrolCheckpoint, PatrolCheckpointVisit, PatrolRoute, PatrolSession, Paymee, PayrollDeduction, Payment, Performance_Evaluation, GoodsReceivedNote, ProcurementApproval, ProcurementNotification, ProcurementRequisition, PurchaseOrder, Region, RosterAssignment, Salary, SupplierInvoice, SupplierPayment, SupplierProformaInvoice, SupplierProformaItemPrice, Shift, Site, Supplier, WebsiteAdvertisement, WebsiteResource, AssociatedLink
+from .models import AccessChangeLog, Advance, AdvanceNotification, Attendance, AuditLog, Budget, BudgetNotification, Client, ClientUserAccess, CompanyEvent, Contract, ContractDeliverable, Deployment, DeploymentArea, Disciplinary_Action, DisciplinaryNotification, Employee, Expense, ExpenseNotification, GuardPresenceVerification, Invoice, InvoiceBillableItem, JobApplication, JobPosting, Leave, LeaveNotification, Notification, PatrolCheckpoint, PatrolCheckpointVisit, PatrolRoute, PatrolSession, Paymee, PayrollDeduction, Payment, Performance_Evaluation, GoodsReceivedNote, ProcurementApproval, ProcurementNotification, ProcurementRequisition, PurchaseOrder, Region, Roster, RosterAssignment, Salary, SitePost, SupervisorVisit, SupplierInvoice, SupplierPayment, SupplierProformaInvoice, SupplierProformaItemPrice, Shift, Site, Supplier, WebsiteAdvertisement, WebsiteResource, AssociatedLink
 from .hr import notify_disciplinary_employee
 from .operations import build_monthly_roster_matrix, build_supervisor_checklist_rows, default_monthly_roster_period, import_flat_roster, import_matrix_roster, next_roster_period, parse_scheduled_period, read_xlsx_rows, rotating_scheduled_guards, write_monthly_roster_csv
 
@@ -178,6 +182,747 @@ class EmployeeConfigTests(SimpleTestCase):
         self.assertIn("current_deployment_area", config.get("detail_fields", []))
 
 
+class SitePostCapacityTests(TestCase):
+    def setUp(self):
+        region = Region.objects.create(region_name="Site Post Capacity Region")
+        self.site = Site.objects.create(
+            region=region,
+            site_name="Site Post Capacity Site",
+            site_address="Kampala",
+            day_shift_guards=3,
+            night_shift_guards=2,
+        )
+        self.existing_post = SitePost.objects.create(
+            site=self.site,
+            post_name="Main Gate",
+            required_day_guards=2,
+            required_night_guards=1,
+        )
+
+    def test_site_post_form_cannot_exceed_site_day_or_night_requirements(self):
+        form = SitePostForm(data={
+            "site": self.site.pk,
+            "post_name": "Store",
+            "description": "",
+            "required_day_guards": 2,
+            "required_night_guards": 2,
+            "is_active": True,
+        })
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("required_day_guards", form.errors)
+        self.assertIn("required_night_guards", form.errors)
+
+    def test_site_post_update_excludes_its_existing_requirements(self):
+        form = SitePostForm(
+            data={
+                "site": self.site.pk,
+                "post_name": "Main Gate",
+                "description": "",
+                "required_day_guards": 3,
+                "required_night_guards": 2,
+                "is_active": True,
+            },
+            instance=self.existing_post,
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        self.existing_post.refresh_from_db()
+        self.assertEqual(self.existing_post.required_day_guards, 3)
+        self.assertEqual(self.existing_post.required_night_guards, 2)
+
+    def test_site_cannot_be_saved_below_its_post_guard_totals(self):
+        self.site.day_shift_guards = 1
+        self.site.night_shift_guards = 0
+
+        with self.assertRaises(ValidationError):
+            self.site.save()
+
+
+class ClientServiceReportTests(TestCase):
+    def setUp(self):
+        self.client_record = Client.objects.create(
+            client_name="Pilot Customer",
+            contact_person="Customer Contact",
+            phone_number="0700000010",
+            email="pilot@example.com",
+            address="Kampala",
+        )
+        self.contract = Contract.objects.create(
+            client=self.client_record,
+            contract_start_date=date(2026, 1, 1),
+            contract_end_date=date(2027, 12, 31),
+            day_shift_guards=1,
+            night_shift_guards=1,
+            rate_per_guard=Decimal("150000.00"),
+            contract_status="active",
+        )
+        self.region = Region.objects.create(region_name="Pilot Customer Region")
+        self.site = Site.objects.create(
+            client=self.client_record,
+            contract=self.contract,
+            region=self.region,
+            site_name="Pilot Customer HQ",
+            site_address="Kampala",
+            day_shift_guards=1,
+            night_shift_guards=1,
+            required_supervisor_visits_per_month=2,
+        )
+        self.user = get_user_model().objects.create_user(
+            username="pilot-customer",
+            password="customer-password",
+        )
+        self.access = ClientUserAccess.objects.create(
+            user=self.user,
+            client=self.client_record,
+            contract=self.contract,
+            can_view_service_reports=True,
+        )
+        self.route = PatrolRoute.objects.create(
+            site=self.site,
+            route_name="Perimeter",
+            required_frequency_minutes=60,
+        )
+        self.gate_checkpoint = PatrolCheckpoint.objects.create(
+            route=self.route,
+            checkpoint_name="Main gate",
+            sequence=1,
+        )
+        self.warehouse_checkpoint = PatrolCheckpoint.objects.create(
+            route=self.route,
+            checkpoint_name="Warehouse",
+            sequence=2,
+        )
+
+    def test_staff_session_can_switch_to_separate_client_portal_account(self):
+        self.user.email = self.client_record.email
+        self.user.save(update_fields=["email"])
+        staff_user = get_user_model().objects.create_user(
+            username="pilot-contact-staff",
+            email=self.client_record.email,
+            password="staff-password",
+            is_staff=True,
+        )
+        self.client.force_login(staff_user)
+
+        login_page = self.client.get(reverse("webroaster:client_portal_login"))
+        self.assertEqual(login_page.status_code, 200)
+
+        login_response = self.client.post(
+            reverse("webroaster:client_portal_login"),
+            {"username": self.client_record.email, "password": "customer-password"},
+        )
+        self.assertRedirects(login_response, reverse("webroaster:client_service_report"))
+        portal_response = self.client.get(reverse("webroaster:client_service_report"))
+
+        self.assertEqual(portal_response.status_code, 200)
+        self.assertEqual(portal_response.wsgi_request.user.pk, self.user.pk)
+        self.assertFalse(portal_response.wsgi_request.user.is_staff)
+
+    def test_staff_account_cannot_authenticate_or_access_client_portal(self):
+        staff_user = get_user_model().objects.create_user(
+            username="staff-with-client-grant",
+            email="staff-with-client-grant@example.com",
+            password="staff-password",
+            is_staff=True,
+        )
+        ClientUserAccess.objects.create(
+            user=staff_user,
+            client=self.client_record,
+            can_view_service_reports=True,
+            can_view_invoices=True,
+        )
+
+        login_response = self.client.post(
+            reverse("webroaster:client_portal_login"),
+            {"username": staff_user.username, "password": "staff-password"},
+        )
+        self.assertEqual(login_response.status_code, 200)
+        self.assertFalse(login_response.context["form"].is_valid())
+
+        self.client.force_login(staff_user)
+        report_response = self.client.get(reverse("webroaster:client_service_report"))
+        receipt_response = self.client.get(reverse("webroaster:client_payment_receipt", args=[1]))
+
+        self.assertEqual(report_response.status_code, 403)
+        self.assertEqual(receipt_response.status_code, 403)
+
+    def test_customer_can_review_monthly_service_and_follow_up_report(self):
+        now = timezone.now()
+        missed_session = PatrolSession.objects.create(
+            route=self.route,
+            site=self.site,
+            started_at=now - timedelta(hours=4),
+            status="scheduled",
+        )
+        PatrolCheckpointVisit.objects.create(
+            session=missed_session,
+            checkpoint=self.gate_checkpoint,
+            visited_at=now - timedelta(hours=3),
+            verification_method="qr",
+        )
+        completed_session = PatrolSession.objects.create(
+            route=self.route,
+            site=self.site,
+            started_at=now - timedelta(days=1),
+            status="scheduled",
+        )
+        for checkpoint in (self.gate_checkpoint, self.warehouse_checkpoint):
+            PatrolCheckpointVisit.objects.create(
+                session=completed_session,
+                checkpoint=checkpoint,
+                visited_at=now - timedelta(hours=1),
+                verification_method="qr",
+            )
+        SupervisorVisit.objects.create(
+            site=self.site,
+            visit_started_at=now - timedelta(days=2),
+            status="missed",
+            remarks="Return to confirm the warehouse access point.",
+        )
+        completed_visit = SupervisorVisit.objects.create(
+            site=self.site,
+            visit_started_at=now - timedelta(days=1),
+            visit_completed_at=now - timedelta(days=1) + timedelta(minutes=30),
+            status="completed",
+        )
+        guard = Employee.objects.create(
+            first_name="Pilot",
+            last_name="Guard",
+            date_of_birth=date(1990, 1, 1),
+            gender="M",
+            phone_number="0700000012",
+            email="pilot.guard@example.com",
+            address="Kampala",
+            national_id="NIN-PILOT-GUARD",
+            hire_date=date(2020, 1, 1),
+        )
+        GuardPresenceVerification.objects.create(
+            supervisor_visit=completed_visit,
+            guard=guard,
+            site=self.site,
+            status="present",
+            verification_method="supervisor",
+        )
+        reporting_period = timezone.localdate().strftime("%Y-%m")
+
+        login_response = self.client.post(
+            reverse("webroaster:client_portal_login"),
+            {"username": "pilot-customer", "password": "customer-password"},
+        )
+        self.assertRedirects(login_response, reverse("webroaster:client_service_report"))
+
+        response = self.client.get(
+            reverse("webroaster:client_service_report"),
+            {"reporting_period": reporting_period},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Agreed patrol routes")
+        self.assertContains(response, "Main gate")
+        self.assertContains(response, "QR")
+        self.assertContains(response, "Missed requirements and follow-up")
+        self.assertContains(response, "Warehouse")
+        self.assertContains(response, "Return to confirm the warehouse access point.")
+        site_report = response.context["site_rows"][0]
+        self.assertEqual(site_report["required_patrols"], 2)
+        self.assertEqual(site_report["completed_patrols"], 1)
+        self.assertEqual(site_report["missed_patrols"], 1)
+        self.assertEqual(site_report["required_supervisor_visits"], 2)
+        self.assertEqual(site_report["completed_supervisor_visits"], 1)
+        self.assertEqual(site_report["missed_supervisor_visits"], 1)
+        self.assertEqual(site_report["verified_guard_checks"], 1)
+        self.assertContains(response, "Present: 1")
+
+        csv_response = self.client.get(
+            reverse("webroaster:client_service_report"),
+            {"reporting_period": reporting_period, "export": "csv"},
+        )
+
+        self.assertEqual(csv_response.status_code, 200)
+        self.assertIn("text/csv", csv_response["Content-Type"])
+        self.assertIn(b"Return to confirm the warehouse access point.", csv_response.content)
+
+    def test_customer_can_download_formatted_excel_and_pdf_reports(self):
+        self.client.force_login(self.user)
+        report_url = reverse("webroaster:client_service_report")
+        query = {"reporting_period": timezone.localdate().strftime("%Y-%m")}
+
+        excel_response = self.client.get(report_url, {**query, "export": "xlsx"})
+        self.assertEqual(excel_response.status_code, 200)
+        self.assertIn(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            excel_response["Content-Type"],
+        )
+        self.assertIn("client-account-report-", excel_response["Content-Disposition"])
+        with ZipFile(io.BytesIO(excel_response.content)) as workbook:
+            workbook_xml = workbook.read("xl/workbook.xml")
+        self.assertIn(b"Monthly Summary", workbook_xml)
+        self.assertIn(b"Patrol Checkpoints", workbook_xml)
+        self.assertIn(b"Follow-up", workbook_xml)
+
+        pdf_response = self.client.get(report_url, {**query, "export": "pdf"})
+        self.assertEqual(pdf_response.status_code, 200)
+        self.assertEqual(pdf_response["Content-Type"], "application/pdf")
+        self.assertTrue(pdf_response.content.startswith(b"%PDF-"))
+        self.assertIn("client-account-report-", pdf_response["Content-Disposition"])
+
+        foreign_contract = Contract.objects.create(
+            client=self.client_record,
+            contract_start_date=date(2026, 1, 1),
+            contract_end_date=date(2027, 12, 31),
+            day_shift_guards=1,
+            night_shift_guards=0,
+            rate_per_guard=Decimal("120000.00"),
+            contract_status="active",
+        )
+        foreign_site = Site.objects.create(
+            client=self.client_record,
+            contract=foreign_contract,
+            region=self.region,
+            site_name="Unselected Account Site",
+            site_address="Entebbe",
+        )
+        denied_export = self.client.get(
+            report_url,
+            {**query, "site": foreign_site.pk, "export": "pdf"},
+        )
+        self.assertEqual(denied_export.status_code, 404)
+
+    def test_client_portal_shows_contract_invoices_balances_and_receipts(self):
+        self.access.can_view_service_reports = False
+        self.access.save(update_fields=["can_view_service_reports"])
+        invoice = Invoice.objects.create(
+            contract=self.contract,
+            client=self.client_record,
+            invoice_date=date(2026, 12, 1),
+            due_date=date(2027, 12, 31),
+            status="sent",
+        )
+        draft_invoice = Invoice.objects.create(
+            contract=self.contract,
+            client=self.client_record,
+            invoice_date=date(2026, 12, 2),
+            due_date=date(2027, 12, 31),
+            status="draft",
+        )
+        draft_payment = Payment.objects.create(
+            invoice=draft_invoice,
+            payment_date=date(2026, 12, 3),
+            amount=Decimal("10.00"),
+            payment_method="bank_transfer",
+        )
+        payment = Payment.objects.create(
+            invoice=invoice,
+            payment_date=date(2026, 12, 3),
+            amount=Decimal("100000.00"),
+            payment_method="bank_transfer",
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("webroaster:client_service_report"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["show_service_reports"])
+        self.assertTrue(response.context["show_invoices"])
+        self.assertContains(response, invoice.invoice_number)
+        self.assertNotContains(response, draft_invoice.invoice_number)
+        self.assertEqual(response.context["invoice_rows"][0]["invoice"], invoice)
+        self.assertGreater(response.context["invoice_rows"][0]["balance"], Decimal("0.00"))
+        self.assertContains(response, f"RCT-{payment.pk:06d}")
+        self.assertNotContains(response, f"RCT-{draft_payment.pk:06d}")
+        self.assertContains(response, "Excel report")
+        self.assertContains(response, "PDF report")
+        self.assertNotContains(response, "Agreed patrol routes")
+
+        excel_response = self.client.get(
+            reverse("webroaster:client_service_report"),
+            {"export": "xlsx"},
+        )
+        self.assertEqual(excel_response.status_code, 200)
+        with ZipFile(io.BytesIO(excel_response.content)) as workbook:
+            workbook_xml = workbook.read("xl/workbook.xml")
+        self.assertIn(b"Invoices", workbook_xml)
+        self.assertIn(b"Financial Summary", workbook_xml)
+        self.assertNotIn(b"Monthly Summary", workbook_xml)
+
+        receipt_response = self.client.get(
+            reverse("webroaster:client_payment_receipt", args=[payment.pk])
+        )
+
+        self.assertEqual(receipt_response.status_code, 200)
+        self.assertContains(receipt_response, f"RCT-{payment.pk:06d}")
+        self.assertContains(receipt_response, invoice.invoice_number)
+        self.assertEqual(
+            self.client.get(
+                reverse("webroaster:client_payment_receipt", args=[draft_payment.pk])
+            ).status_code,
+            404,
+        )
+
+    def test_past_monthly_target_is_reported_as_missed_without_visit_records(self):
+        previous_month = timezone.localdate().replace(day=1) - timedelta(days=1)
+        reporting_period = previous_month.strftime("%Y-%m")
+        self.client.force_login(self.user)
+
+        response = self.client.get(
+            reverse("webroaster:client_service_report"),
+            {"reporting_period": reporting_period},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        site_report = response.context["site_rows"][0]
+        self.assertEqual(site_report["required_supervisor_visits"], 2)
+        self.assertEqual(site_report["missed_supervisor_visits"], 2)
+        self.assertEqual(site_report["pending_supervisor_visits"], 0)
+        self.assertContains(response, "2 of 2 required visits were not completed.")
+
+        csv_response = self.client.get(
+            reverse("webroaster:client_service_report"),
+            {"reporting_period": reporting_period, "export": "csv"},
+        )
+
+        self.assertIn(b"2 of 2 required visits were not completed.", csv_response.content)
+
+    def test_customer_report_is_limited_to_active_site_access(self):
+        other_client = Client.objects.create(
+            client_name="Other Customer",
+            contact_person="Other Contact",
+            phone_number="0700000011",
+            email="other@example.com",
+            address="Entebbe",
+        )
+        other_contract = Contract.objects.create(
+            client=self.client_record,
+            contract_start_date=date(2026, 1, 1),
+            contract_end_date=date(2027, 12, 31),
+            day_shift_guards=1,
+            night_shift_guards=0,
+            rate_per_guard=Decimal("120000.00"),
+            contract_status="active",
+        )
+        other_contract_site = Site.objects.create(
+            client=self.client_record,
+            contract=other_contract,
+            region=self.region,
+            site_name="Pilot Customer Other Contract Site",
+            site_address="Jinja Road",
+        )
+        other_contract_invoice = Invoice.objects.create(
+            contract=other_contract,
+            client=self.client_record,
+            invoice_date=date(2026, 12, 1),
+            due_date=date(2027, 12, 31),
+            status="sent",
+        )
+        other_contract_payment = Payment.objects.create(
+            invoice=other_contract_invoice,
+            payment_date=date(2026, 12, 3),
+            amount=Decimal("10000.00"),
+            payment_method="bank_transfer",
+        )
+        other_site = Site.objects.create(
+            client=other_client,
+            region=self.region,
+            site_name="Other Customer Site",
+            site_address="Entebbe",
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("webroaster:client_service_report"))
+        restricted_response = self.client.get(
+            reverse("webroaster:client_service_report"),
+            {"site": other_site.pk},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Pilot Customer HQ")
+        self.assertNotContains(response, "Pilot Customer Other Contract Site")
+        self.assertNotContains(response, other_contract_invoice.invoice_number)
+        self.assertNotContains(response, "Other Customer Site")
+        self.assertEqual(restricted_response.status_code, 404)
+        self.assertEqual(
+            self.client.get(
+                reverse("webroaster:client_payment_receipt", args=[other_contract_payment.pk])
+            ).status_code,
+            404,
+        )
+
+    def test_client_wide_access_includes_all_client_contracts(self):
+        second_contract = Contract.objects.create(
+            client=self.client_record,
+            contract_start_date=date(2026, 1, 1),
+            contract_end_date=date(2027, 12, 31),
+            day_shift_guards=1,
+            night_shift_guards=0,
+            rate_per_guard=Decimal("120000.00"),
+            contract_status="active",
+        )
+        second_site = Site.objects.create(
+            client=self.client_record,
+            contract=second_contract,
+            region=self.region,
+            site_name="Pilot Customer Secondary Site",
+            site_address="Entebbe",
+        )
+        second_invoice = Invoice.objects.create(
+            contract=second_contract,
+            client=self.client_record,
+            invoice_date=date(2026, 12, 1),
+            due_date=date(2027, 12, 31),
+            status="sent",
+        )
+        second_payment = Payment.objects.create(
+            invoice=second_invoice,
+            payment_date=date(2026, 12, 3),
+            amount=Decimal("10000.00"),
+            payment_method="bank_transfer",
+        )
+        other_client = Client.objects.create(
+            client_name="Different Client",
+            contact_person="Different Contact",
+            phone_number="0700000099",
+            email="different@example.com",
+            address="Entebbe",
+        )
+        other_contract = Contract.objects.create(
+            client=other_client,
+            contract_start_date=date(2026, 1, 1),
+            contract_end_date=date(2027, 12, 31),
+            day_shift_guards=1,
+            night_shift_guards=0,
+            rate_per_guard=Decimal("120000.00"),
+            contract_status="active",
+        )
+        other_invoice = Invoice.objects.create(
+            contract=other_contract,
+            client=other_client,
+            invoice_date=date(2026, 12, 1),
+            due_date=date(2027, 12, 31),
+            status="sent",
+        )
+        self.access.contract = None
+        self.access.can_view_all_contracts = True
+        self.access.save(update_fields=["contract", "can_view_all_contracts"])
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("webroaster:client_service_report"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.site.site_name)
+        self.assertContains(response, second_site.site_name)
+        self.assertContains(response, second_invoice.invoice_number)
+        self.assertNotContains(response, other_invoice.invoice_number)
+
+        receipt_response = self.client.get(
+            reverse("webroaster:client_payment_receipt", args=[second_payment.pk])
+        )
+        self.assertEqual(receipt_response.status_code, 200)
+
+    @override_settings(
+        EMAIL_HOST="smtp.example.com",
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        DEFAULT_FROM_EMAIL="accounts@example.com",
+    )
+    def test_admin_can_invite_client_contact_without_an_employee_record(self):
+        from django.contrib import admin as django_admin
+        from .admin import ClientAdmin
+
+        admin_user = get_user_model().objects.create_superuser(
+            username="client-portal-admin",
+            email="client-portal-admin@example.com",
+            password="admin-password",
+        )
+        request = RequestFactory().post("/admin/webroaster/client/")
+        request.user = admin_user
+        request.session = {}
+        request._messages = FallbackStorage(request)
+
+        ClientAdmin(Client, django_admin.site).invite_client_portal_contact(
+            request,
+            Client.objects.filter(pk=self.client_record.pk),
+        )
+
+        client_user = get_user_model().objects.get(
+            email=self.client_record.email,
+            client_access__client=self.client_record,
+        )
+        access = ClientUserAccess.objects.get(user=client_user, client=self.client_record)
+        self.assertFalse(client_user.is_staff)
+        self.assertFalse(Employee.objects.filter(email=self.client_record.email).exists())
+        self.assertFalse(Employee.objects.filter(employee_number=client_user.username).exists())
+        self.assertIsNone(access.contract_id)
+        self.assertTrue(access.can_view_all_contracts)
+        self.assertTrue(access.can_view_invoices)
+        self.assertTrue(access.can_view_service_reports)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn(self.client_record.contact_person, mail.outbox[0].body)
+
+        invitation_url = next(
+            line for line in mail.outbox[0].body.splitlines()
+            if line.startswith("http")
+        )
+        invitation_path = urlsplit(invitation_url).path
+        password = "Client-Portal-Password-2026!"
+        password_response = self.client.post(invitation_path, {
+            "new_password1": password,
+            "new_password2": password,
+        })
+        self.assertRedirects(password_response, reverse("webroaster:client_portal_login"))
+
+        login_response = self.client.post(reverse("webroaster:client_portal_login"), {
+            "username": self.client_record.email,
+            "password": password,
+        })
+        self.assertRedirects(login_response, reverse("webroaster:client_service_report"))
+        portal_response = self.client.get(reverse("webroaster:client_service_report"))
+        self.assertEqual(portal_response.status_code, 200)
+        self.assertContains(portal_response, self.client_record.contact_person)
+
+        self.client.logout()
+        forgot_response = self.client.post(
+            reverse("webroaster:client_forgot_password"),
+            {"email": self.client_record.email},
+        )
+        self.assertRedirects(forgot_response, reverse("webroaster:client_forgot_password"))
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_client_manager_can_set_temporary_client_credentials(self):
+        admin_user = get_user_model().objects.create_user(
+            username="client-manager",
+            email="client-manager@example.com",
+            password="admin-password",
+            is_staff=True,
+        )
+        change_client = Permission.objects.get(
+            content_type__app_label="webroaster",
+            codename="change_client",
+        )
+        admin_user.user_permissions.add(change_client)
+        staff_contact = get_user_model().objects.create_user(
+            username="employee-contact",
+            email=self.client_record.email,
+            password="staff-password",
+            is_staff=True,
+        )
+        self.client.force_login(admin_user)
+
+        credentials_url = reverse(
+            "admin:webroaster_client_portal_credentials",
+            args=(self.client_record.pk,),
+        )
+        unprivileged_admin = get_user_model().objects.create_user(
+            username="client-viewer",
+            email="client-viewer@example.com",
+            password="viewer-password",
+            is_staff=True,
+        )
+        self.client.force_login(unprivileged_admin)
+        self.assertEqual(self.client.get(credentials_url).status_code, 403)
+
+        self.client.force_login(admin_user)
+        self.assertEqual(self.client.get(credentials_url).status_code, 200)
+        temporary_password = "Equity-Temporary-Access-2026!"
+        response = self.client.post(credentials_url, {
+            "temporary_password": temporary_password,
+            "confirm_temporary_password": temporary_password,
+        })
+
+        self.assertRedirects(
+            response,
+            reverse("admin:webroaster_client_change", args=(self.client_record.pk,)),
+        )
+        client_user = get_user_model().objects.get(
+            email=self.client_record.email,
+            client_access__client=self.client_record,
+        )
+        self.assertNotEqual(client_user.pk, staff_contact.pk)
+        self.assertFalse(client_user.is_staff)
+        self.assertTrue(client_user.check_password(temporary_password))
+        self.assertFalse(staff_contact.client_access.exists())
+        self.assertTrue(client_user.password_profile.force_password_change)
+
+        self.client.logout()
+        login_response = self.client.post(
+            reverse("webroaster:client_portal_login"),
+            {"username": self.client_record.email, "password": temporary_password},
+        )
+        self.assertRedirects(
+            login_response,
+            reverse("webroaster:client_service_report"),
+            fetch_redirect_response=False,
+        )
+        expired_response = self.client.get(reverse("webroaster:client_service_report"))
+        self.assertRedirects(
+            expired_response,
+            reverse("webroaster:password_expired"),
+            fetch_redirect_response=False,
+        )
+        updated_password = "Equity-Client-Password-Changed-2026!"
+        change_response = self.client.post(
+            reverse("webroaster:password_expired"),
+            {
+                "current_password": temporary_password,
+                "new_password": updated_password,
+                "confirm_password": updated_password,
+            },
+        )
+        self.assertRedirects(change_response, reverse("webroaster:client_service_report"))
+        portal_response = self.client.get(reverse("webroaster:client_service_report"))
+        self.assertEqual(portal_response.status_code, 200)
+        client_user.refresh_from_db()
+        self.assertTrue(client_user.check_password(updated_password))
+        self.assertFalse(client_user.password_profile.force_password_change)
+
+    def test_client_access_rejects_contract_from_another_client(self):
+        other_client = Client.objects.create(
+            client_name="Contract Owner",
+            contact_person="Contract Contact",
+            phone_number="0700000013",
+            email="contract-owner@example.com",
+            address="Entebbe",
+        )
+        other_contract = Contract.objects.create(
+            client=other_client,
+            contract_start_date=date(2026, 1, 1),
+            contract_end_date=date(2027, 12, 31),
+            day_shift_guards=1,
+            night_shift_guards=0,
+            rate_per_guard=Decimal("120000.00"),
+            contract_status="active",
+        )
+        access = ClientUserAccess(
+            user=get_user_model().objects.create_user(username="mismatched-contract-user"),
+            client=self.client_record,
+            contract=other_contract,
+            can_view_service_reports=True,
+        )
+
+        with self.assertRaisesMessage(ValidationError, "belonging to the selected client"):
+            access.full_clean()
+
+    def test_client_report_requires_login_and_explicit_report_permission(self):
+        anonymous_response = self.client.get(reverse("webroaster:client_service_report"))
+        self.assertEqual(anonymous_response.status_code, 302)
+        self.assertIn(reverse("webroaster:client_portal_login"), anonymous_response.url)
+
+        unauthorized_user = get_user_model().objects.create_user(
+            username="unapproved-customer",
+            password="customer-password",
+        )
+        ClientUserAccess.objects.create(user=unauthorized_user, client=self.client_record)
+        self.client.force_login(unauthorized_user)
+
+        response = self.client.get(reverse("webroaster:client_service_report"))
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_completed_supervisor_visit_requires_a_completion_time(self):
+        with self.assertRaisesMessage(ValidationError, "Record the time the supervisor visit was completed."):
+            SupervisorVisit.objects.create(site=self.site, status="completed")
+
+
 class SiteContractDashboardTests(TestCase):
     def setUp(self):
         login_test_staff(self.client, "site-contract-dashboard")
@@ -259,6 +1004,59 @@ class SiteContractDashboardTests(TestCase):
 
         self.assertFalse(form.is_valid())
         self.assertIn("status_reason", form.errors)
+
+    @override_settings(
+        EMAIL_HOST="smtp.example.test",
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    )
+    def test_contract_report_and_dashboard_show_expiry_and_notify_once(self):
+        expiring_contract = self.make_contract(self.today + timedelta(days=30))
+        expired_contract = self.make_contract(self.today - timedelta(days=1))
+        self.make_contract(self.today + timedelta(days=31))
+        self.make_contract(self.today + timedelta(days=10), status="terminated")
+
+        report = self.client.get(reverse("webroaster:contract_management_report"))
+
+        self.assertEqual(report.status_code, 200)
+        self.assertEqual(report.context["expiry_summary"]["expired"], 1)
+        self.assertEqual(report.context["expiry_summary"]["expiring"], 1)
+        self.assertContains(report, "Expired")
+        self.assertContains(report, "Expiring in 30 days")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.client_record.email])
+        self.assertIn("30 days remaining", mail.outbox[0].body)
+
+        expired_report = self.client.get(
+            reverse("webroaster:contract_management_report"),
+            {"status": "expired"},
+        )
+        self.assertEqual(
+            [row["contract"] for row in expired_report.context["rows"]],
+            [expired_contract],
+        )
+        expiring_report = self.client.get(
+            reverse("webroaster:contract_management_report"),
+            {"status": "expiring"},
+        )
+        self.assertEqual(
+            [row["contract"] for row in expiring_report.context["rows"]],
+            [expiring_contract],
+        )
+
+        dashboard = self.client.get(reverse("webroaster:home"))
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertContains(dashboard, "Expiry Alerts")
+        self.assertContains(dashboard, expiring_contract.contract_number)
+        self.assertEqual(dashboard.context["expiring_contract_count"], 1)
+        self.assertEqual(dashboard.context["expired_contract_count"], 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(
+            Notification.objects.filter(
+                category=f"client_contract_expiry_{expiring_contract.contract_end_date:%Y%m%d}",
+                object_id=expiring_contract.pk,
+            ).count(),
+            1,
+        )
 
 
 class EmployeePhotoUploadTests(TestCase):
@@ -595,6 +1393,53 @@ class DeploymentAutomationTests(TestCase):
         )
         DeploymentArea.objects.create(employee=guard, region=region, start_date=date(2026, 1, 1), status="active")
         return guard
+
+    def test_roster_assignment_rejects_duplicate_guard_same_site_shift_type_and_date(self):
+        work_date = date(2026, 3, 1)
+        region = Region.objects.create(region_name="Duplicate Roster Region")
+        site = Site.objects.create(
+            region=region,
+            site_name="Duplicate Roster Site",
+            site_address="Kampala",
+            day_shift_guards=1,
+        )
+        guard = self.create_guard("DuplicateRoster", region)
+        roster = Roster.objects.create(
+            period_start=work_date,
+            period_end=work_date,
+            deployment_area=region,
+        )
+        first_day_shift = Shift.objects.create(start_time=time(7, 0), end_time=time(18, 0), hours_per_shift=0)
+        alternate_day_shift = Shift.objects.create(start_time=time(8, 0), end_time=time(17, 0), hours_per_shift=0)
+        RosterAssignment.objects.create(
+            roster=roster,
+            guard=guard,
+            site=site,
+            shift=first_day_shift,
+            date=work_date,
+        )
+
+        with self.assertRaisesMessage(ValidationError, "already assigned to this site"):
+            RosterAssignment.objects.create(
+                roster=roster,
+                guard=guard,
+                site=site,
+                shift=alternate_day_shift,
+                date=work_date,
+            )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                RosterAssignment.objects.bulk_create([
+                    RosterAssignment(
+                        roster=roster,
+                        guard=guard,
+                        site=site,
+                        shift=alternate_day_shift,
+                        shift_type="day",
+                        date=work_date,
+                    )
+                ])
 
     def test_area_export_and_upload_round_trip_uses_site_code_blocks(self):
         region = Region.objects.get(region_name="Central Three")
@@ -1658,6 +2503,70 @@ class InvoiceContractSyncTests(TestCase):
         self.assertEqual(invoice.contract_amount, Decimal("1050000.00"))
         self.assertEqual(len(invoice.invoice_line_items()), 2)
 
+    def test_invoice_site_options_are_tagged_and_filtered_by_contract(self):
+        client = Client.objects.create(
+            client_name="Equity Bank",
+            contact_person="Jane Doe",
+            phone_number="0700000000",
+            email="client-site-filter@example.com",
+            address="Kampala Road",
+        )
+        other_client = Client.objects.create(
+            client_name="Centenary Bank",
+            contact_person="John Doe",
+            phone_number="0711111111",
+            email="other-site-filter@example.com",
+            address="Entebbe Road",
+        )
+        contract = Contract.objects.create(
+            client=client,
+            contract_start_date=date(2023, 2, 26),
+            contract_end_date=date(2023, 3, 25),
+            day_shift_guards=1,
+            night_shift_guards=1,
+            rate_per_guard=Decimal("150000.00"),
+            contract_status="active",
+        )
+        other_contract = Contract.objects.create(
+            client=other_client,
+            contract_start_date=date(2023, 2, 26),
+            contract_end_date=date(2023, 3, 25),
+            day_shift_guards=1,
+            night_shift_guards=1,
+            rate_per_guard=Decimal("120000.00"),
+            contract_status="active",
+        )
+        site = Site.objects.create(
+            client=client,
+            contract=contract,
+            site_name="Equity Head Office",
+            site_address="Kampala Road",
+            day_shift_guards=1,
+            night_shift_guards=1,
+        )
+        other_site = Site.objects.create(
+            client=other_client,
+            contract=other_contract,
+            site_name="Centenary Branch",
+            site_address="Entebbe Road",
+            day_shift_guards=1,
+            night_shift_guards=1,
+        )
+
+        initial_form = InvoiceForm()
+        selected_form = InvoiceForm(data={"contract": str(contract.pk)})
+        outside_contract_form = InvoiceForm(data={
+            "contract": str(contract.pk),
+            "sites": [str(other_site.pk)],
+        })
+
+        site_options = initial_form["sites"].as_widget()
+        self.assertIn(f'data-contract-id="{contract.pk}"', site_options)
+        self.assertIn(f'data-contract-id="{other_contract.pk}"', site_options)
+        self.assertEqual(list(selected_form.fields["sites"].queryset), [site])
+        self.assertFalse(outside_contract_form.is_valid())
+        self.assertIn("sites", outside_contract_form.errors)
+
     def test_invoice_add_view_accepts_provisional_billable_items_with_vat(self):
         client = Client.objects.create(
             client_name="Equity Bank",
@@ -1706,6 +2615,111 @@ class InvoiceContractSyncTests(TestCase):
         self.assertEqual(invoice.contract_amount, Decimal("500000.00"))
         self.assertEqual(invoice.tax_amount, Decimal("90000.00"))
         self.assertEqual(invoice.total_amount, Decimal("590000.00"))
+        self.assertEqual(invoice.status, "sent")
+        self.assertEqual(invoice.get_status_display(), "Issued")
+
+    @override_settings(
+        EMAIL_HOST="smtp.example.test",
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    )
+    def test_invoice_creation_issues_invoice_and_emails_client_contact(self):
+        client_record = Client.objects.create(
+            client_name="Invoice Email Client",
+            contact_person="Invoice Contact",
+            phone_number="0700000000",
+            email="invoice-notice@example.com",
+            address="Kampala Road",
+        )
+        contract = Contract.objects.create(
+            client=client_record,
+            contract_start_date=date(2026, 1, 1),
+            contract_end_date=date(2027, 12, 31),
+            day_shift_guards=1,
+            night_shift_guards=1,
+            rate_per_guard=Decimal("150000.00"),
+            contract_status="active",
+        )
+        login_test_staff(self.client, "invoice-issuer")
+
+        response = self.client.post("/invoices/add/", data={
+            "contract": str(contract.pk),
+            "invoice_date": "2026-07-01",
+            "due_date": "2026-07-31",
+            "billing_start_date": "2026-07-01",
+            "billing_end_date": "2026-07-31",
+            "amendment_amount": "0",
+            "amendment_reason": "",
+            "tax_rate": "18",
+            "status": "draft",
+        })
+
+        self.assertEqual(response.status_code, 302)
+        invoice = Invoice.objects.get(contract=contract)
+        self.assertEqual(invoice.status, "sent")
+        self.assertEqual(invoice.get_status_display(), "Issued")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [client_record.email])
+        self.assertIn(invoice.invoice_number, mail.outbox[0].subject)
+        self.assertIn(f"UGX {invoice.total_amount:,.2f}", mail.outbox[0].body)
+        self.assertTrue(Notification.objects.filter(
+            category="client_invoice_issued",
+            object_id=invoice.pk,
+            status="sent",
+        ).exists())
+
+    @override_settings(
+        EMAIL_HOST="smtp.example.test",
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    )
+    def test_existing_draft_invoice_emails_client_when_issued(self):
+        client_record = Client.objects.create(
+            client_name="Draft Invoice Client",
+            contact_person="Invoice Contact",
+            phone_number="0700000000",
+            email="draft-invoice@example.com",
+            address="Kampala Road",
+        )
+        contract = Contract.objects.create(
+            client=client_record,
+            contract_start_date=date(2026, 1, 1),
+            contract_end_date=date(2027, 12, 31),
+            day_shift_guards=1,
+            night_shift_guards=1,
+            rate_per_guard=Decimal("150000.00"),
+            contract_status="active",
+        )
+        invoice = Invoice.objects.create(
+            contract=contract,
+            client=client_record,
+            invoice_date=date(2026, 7, 1),
+            due_date=date(2026, 7, 31),
+            billing_start_date=date(2026, 7, 1),
+            billing_end_date=date(2026, 7, 31),
+            status="draft",
+        )
+        login_test_staff(self.client, "invoice-editor")
+
+        response = self.client.post(
+            reverse("webroaster:update", args=["invoices", invoice.pk]),
+            data={
+                "contract": str(contract.pk),
+                "invoice_date": "2026-07-01",
+                "due_date": "2026-07-31",
+                "billing_start_date": "2026-07-01",
+                "billing_end_date": "2026-07-31",
+                "amendment_amount": "0",
+                "amendment_reason": "",
+                "tax_rate": "18",
+                "status": "sent",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, "sent")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [client_record.email])
+
     def test_invoice_add_view_can_split_contract_sites_into_separate_invoices(self):
         client = Client.objects.create(
             client_name="Equity Bank",
@@ -1753,6 +2767,7 @@ class InvoiceContractSyncTests(TestCase):
         self.assertEqual(response.url, "/invoices/")
         invoices = list(Invoice.objects.order_by("invoice_number"))
         self.assertEqual([invoice.invoice_number for invoice in invoices], ["INV001", "INV002"])
+        self.assertEqual([invoice.status for invoice in invoices], ["sent", "sent"])
         self.assertEqual(InvoiceBillableItem.objects.count(), 0)
         self.assertEqual([invoice.sites.count() for invoice in invoices], [1, 1])
         totals_by_site = {invoice.sites.get().site_name: invoice for invoice in invoices}
@@ -2707,6 +3722,42 @@ class ReceivablesLedgerTests(TestCase):
             due_date=date(2026, 7, 31),
             status="sent",
         )
+
+    def test_payment_entry_saves_without_optional_remarks(self):
+        invoice = self.make_invoice()
+        login_test_staff(self.client, "payment-entry-remarks")
+
+        response = self.client.post("/payments/add/", data={
+            "records-TOTAL_FORMS": "1",
+            "records-INITIAL_FORMS": "0",
+            "records-MIN_NUM_FORMS": "0",
+            "records-MAX_NUM_FORMS": "1000",
+            "records-0-payment_id": "",
+            "records-0-invoice": str(invoice.pk),
+            "records-0-payment_date": "2026-07-10",
+            "records-0-amount": "400000",
+            "records-0-payment_method": "bank_transfer",
+            "records-0-transaction_ref": "",
+            "records-0-remarks": "",
+        })
+
+        self.assertEqual(response.status_code, 302)
+        payment = Payment.objects.get(invoice=invoice)
+        self.assertEqual(payment.remarks, "")
+        self.assertEqual(payment.transaction_ref, f"PAY-{invoice.invoice_number}-{payment.payment_id:06d}")
+        self.assertIn("remarks", get_config("payments")["entry_fields"])
+        self.assertIn("transaction_ref", get_config("payments")["entry_fields"])
+
+    def test_payment_reference_is_generated_for_direct_payment_creation(self):
+        invoice = self.make_invoice()
+        payment = Payment.objects.create(
+            invoice=invoice,
+            payment_date=date(2026, 7, 10),
+            amount=Decimal("100000.00"),
+            payment_method="cash",
+        )
+
+        self.assertEqual(payment.transaction_ref, f"PAY-{invoice.invoice_number}-{payment.payment_id:06d}")
 
     def test_payment_dynamically_creates_receivable(self):
         invoice = self.make_invoice()
@@ -4410,7 +5461,62 @@ class PasswordManagementTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Password Management")
+        self.assertContains(response, "Create Client Portal Account")
         self.assertContains(response, "staff-user")
+
+    def test_superuser_can_create_a_separate_client_account_from_client_data(self):
+        client_record = Client.objects.create(
+            client_name="Portal Customer",
+            contact_person="Portal Contact",
+            phone_number="0700000191",
+            email="portal-contact@example.com",
+            address="Kampala",
+        )
+        staff_user = get_user_model().objects.create_user(
+            username="portal-contact-staff",
+            email=client_record.email,
+            password="Staff-Password-2026!",
+            is_staff=True,
+        )
+        self.client.force_login(self.admin)
+        temporary_password = "Portal-Temporary-Password-2026!"
+
+        response = self.client.post(
+            reverse("webroaster:password_management"),
+            {
+                "action": "create_client_account",
+                "client": client_record.pk,
+                "temporary_password": temporary_password,
+                "confirm_temporary_password": temporary_password,
+            },
+            follow=True,
+        )
+
+        self.assertRedirects(response, reverse("webroaster:password_management"))
+        client_user = get_user_model().objects.get(
+            email=client_record.email,
+            client_access__client=client_record,
+        )
+        self.assertNotEqual(client_user.pk, staff_user.pk)
+        self.assertFalse(client_user.is_staff)
+        self.assertFalse(client_user.is_superuser)
+        self.assertTrue(client_user.check_password(temporary_password))
+        self.assertTrue(client_user.password_profile.force_password_change)
+        self.assertTrue(
+            ClientUserAccess.objects.filter(
+                user=client_user,
+                client=client_record,
+                is_active=True,
+                can_view_all_contracts=True,
+                can_view_service_reports=True,
+                can_view_invoices=True,
+            ).exists()
+        )
+        self.assertFalse(staff_user.client_access.exists())
+        self.assertContains(response, f"Login ID: {client_user.username}")
+        self.assertContains(response, f"Temporary password: {temporary_password}")
+        self.assertContains(response, client_record.client_name)
+        self.assertContains(response, "Client portal")
 
     @override_settings(
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",

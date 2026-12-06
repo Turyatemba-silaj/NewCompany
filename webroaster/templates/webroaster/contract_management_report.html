@@ -19,6 +19,9 @@
 .alert-expire { color:#b45309; font-weight:700; }
 .negative { color:#b91c1c; font-weight:700; }
 .positive { color:#166534; font-weight:700; }
+.expiry-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; margin:0 0 14px; }
+.expiry-summary article { border:1px solid var(--line); background:#f8fafc; padding:10px; }
+.expiry-summary strong { display:block; font-size:20px; }
 @media print { .sidebar,.top-strip,.contract-filter,.contract-tabs,.report-actions{display:none!important}.app-shell{display:block}.main-area{width:100%}.contract-report{border:0;padding:0}.contract-table{min-width:0}}
 </style>
 
@@ -48,6 +51,7 @@
         <option value="">All statuses</option>
         <option value="active" {% if request.GET.status == 'active' %}selected{% endif %}>Active</option>
         <option value="pending" {% if request.GET.status == 'pending' %}selected{% endif %}>Pending</option>
+        <option value="expiring" {% if request.GET.status == 'expiring' %}selected{% endif %}>Expiring within 30 days</option>
         <option value="expired" {% if request.GET.status == 'expired' %}selected{% endif %}>Expired</option>
         <option value="terminated" {% if request.GET.status == 'terminated' %}selected{% endif %}>Terminated</option>
       </select>
@@ -67,6 +71,12 @@
     <a href="?section=performance&reporting_period={{ reporting_period }}" class="{% if section == 'performance' %}active{% endif %}">Service Performance</a>
     <a href="?section=variations&reporting_period={{ reporting_period }}" class="{% if section == 'variations' %}active{% endif %}">Variations</a>
   </nav>
+
+  <div class="expiry-summary">
+    <article><span>Expired contracts</span><strong>{{ expiry_summary.expired }}</strong></article>
+    <article><span>Expiring within 30 days</span><strong>{{ expiry_summary.expiring }}</strong></article>
+    <article><span>Active contracts</span><strong>{{ expiry_summary.active }}</strong></article>
+  </div>
 
   {% if section == 'summary' %}
   <table class="contract-table">

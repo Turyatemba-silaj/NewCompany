@@ -324,6 +324,10 @@ class Site(models.Model):
     status_reason = models.TextField(blank=True, default="")
     day_shift_guards = models.IntegerField(default=0, validators=[MinValueValidator(0)])
     night_shift_guards = models.IntegerField(default=0, validators=[MinValueValidator(0)])
+    required_supervisor_visits_per_month = models.PositiveIntegerField(
+        default=0,
+        help_text="Agreed supervisor visit target per calendar month; zero uses scheduled visit records only.",
+    )
     guards = models.ManyToManyField('Employee', blank=True, related_name='assigned_sites')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -376,6 +380,15 @@ class Site(models.Model):
                 raise ValidationError("Total site day shift guards cannot exceed the contract day shift guards.")
             if used_night_guards + self.night_shift_guards > self.contract.night_shift_guards:
                 raise ValidationError("Total site night shift guards cannot exceed the contract night shift guards.")
+        if self.pk:
+            post_totals = self.posts.aggregate(
+                day=models.Sum("required_day_guards"),
+                night=models.Sum("required_night_guards"),
+            )
+            if (post_totals["day"] or 0) > self.day_shift_guards:
+                raise ValidationError("Total site post day guard requirements cannot exceed the site's day shift guards.")
+            if (post_totals["night"] or 0) > self.night_shift_guards:
+                raise ValidationError("Total site post night guard requirements cannot exceed the site's night shift guards.")
 
     def save(self, *args, **kwargs):
         if self.contract_id and not self.client_id:
@@ -472,6 +485,36 @@ class SitePost(models.Model):
 
     def __str__(self):
         return f"{self.site} - {self.post_name}"
+
+    def clean(self):
+        super().clean()
+        if not self.site_id:
+            return
+
+        other_posts = SitePost.objects.filter(site_id=self.site_id).exclude(pk=self.pk)
+        post_totals = other_posts.aggregate(
+            day=models.Sum("required_day_guards"),
+            night=models.Sum("required_night_guards"),
+        )
+        errors = {}
+        day_total = (post_totals["day"] or 0) + self.required_day_guards
+        night_total = (post_totals["night"] or 0) + self.required_night_guards
+        if day_total > self.site.day_shift_guards:
+            errors["required_day_guards"] = (
+                f"Total post day guard requirements cannot exceed the site's "
+                f"{self.site.day_shift_guards} required day guards."
+            )
+        if night_total > self.site.night_shift_guards:
+            errors["required_night_guards"] = (
+                f"Total post night guard requirements cannot exceed the site's "
+                f"{self.site.night_shift_guards} required night guards."
+            )
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
 
     class Meta:
         db_table = "site_posts"
@@ -1351,6 +1394,7 @@ class RosterAssignment(models.Model):
     site = models.ForeignKey(Site, on_delete=models.CASCADE, related_name="roster_assignments")
     post = models.ForeignKey(SitePost, on_delete=models.SET_NULL, blank=True, null=True, related_name="roster_assignments")
     shift = models.ForeignKey(Shift, on_delete=models.SET_NULL, blank=True, null=True, related_name="roster_assignments")
+    shift_type = models.CharField(max_length=20, blank=True, default="", editable=False)
     deployment = models.ForeignKey(Deployment, on_delete=models.SET_NULL, blank=True, null=True, related_name="roster_assignments")
     date = models.DateField()
     ASSIGNMENT_TYPE_CHOICES = [
@@ -1374,12 +1418,24 @@ class RosterAssignment(models.Model):
 
     def clean(self):
         super().clean()
+        self.shift_type = self.shift.shift_type if self.shift_id else ""
         if self.roster_id and self.date and not (self.roster.period_start <= self.date <= self.roster.period_end):
             raise ValidationError("Assignment date must fall within the roster period.")
         if self.post_id and self.site_id and self.post.site_id != self.site_id:
             raise ValidationError("Selected post does not belong to the selected site.")
         if self.guard_id and self.site_id and self.date and not Attendance.employee_has_deployment_area(self.guard, self.site, self.date):
             raise ValidationError("This guard is outside the selected site's deployment area.")
+        if self.guard_id and self.site_id and self.date:
+            duplicate_assignment = RosterAssignment.objects.filter(
+                guard_id=self.guard_id,
+                site_id=self.site_id,
+                date=self.date,
+                shift_type=self.shift_type,
+            )
+            if self.pk:
+                duplicate_assignment = duplicate_assignment.exclude(pk=self.pk)
+            if duplicate_assignment.exists():
+                raise ValidationError({"guard": "This guard is already assigned to this site for this shift and date."})
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -1397,6 +1453,10 @@ class RosterAssignment(models.Model):
         ]
         constraints = [
             models.UniqueConstraint(fields=["guard", "date", "shift"], name="uniq_guard_roster_shift"),
+            models.UniqueConstraint(
+                fields=["guard", "site", "date", "shift_type"],
+                name="uniq_guard_site_date_shift_type",
+            ),
         ]
 
 
@@ -1593,6 +1653,8 @@ class SupervisorVisit(models.Model):
         super().clean()
         if self.supervisor_id and self.supervisor.role not in ("supervisor", "manager", "operations_officer"):
             raise ValidationError("Supervisor visits must be performed by supervisors or operations managers.")
+        if self.status == "completed" and not self.visit_completed_at:
+            raise ValidationError({"visit_completed_at": "Record the time the supervisor visit was completed."})
         if self.visit_completed_at and self.visit_completed_at < self.visit_started_at:
             raise ValidationError("Visit completion cannot be earlier than the start time.")
 

@@ -1,1 +1,64 @@
-{% extends 'webroaster/base.html' %}{% block content %}<h1>Banking &amp; Reconciliation</h1><p>UGX accounts · Statement import and approval history</p>{% if manage %}<form method="post" action="{% url 'banking:account' %}">{% csrf_token %}<input name="name" placeholder="Bank account name" required maxlength="120"><input name="number" placeholder="Account number" required maxlength="80"><button>Add account</button></form>{% endif %}{% if upload %}<form method="post" enctype="multipart/form-data" action="{% url 'banking:upload' %}">{% csrf_token %}<select name="account" required>{% for a in accounts %}<option value="{{ a.pk }}">{{ a }}</option>{% endfor %}</select><input type="file" name="file" accept=".csv" required><button>Import statement</button></form><p>CSV: date,reference,description,amount. Credits positive; debits negative. Unique bank transaction reference required.</p>{% endif %}<table><thead><tr><th>Account</th><th>File</th><th>Status</th><th>Uploaded by</th></tr></thead><tbody>{% for s in statements %}<tr><td>{{ s.account }}</td><td><a href="{% url 'banking:detail' s.pk %}">{{ s.filename }}</a></td><td>{{ s.state }}</td><td>{{ s.uploaded_by }}</td></tr>{% endfor %}</tbody></table>{% endblock %}
+{% extends 'webroaster/base.html' %}
+{% block content %}
+<h1>Banking &amp; Reconciliation</h1>
+<p>
+  {% if can_workflow %}<a href="{% url 'banking:workflow' %}">Payroll Run Workflow</a> · {% endif %}
+  {% if can_import %}<a href="{% url 'banking:upload' %}">Import Statement</a>{% endif %}
+  {% if can_reconcile %} · <a href="{% url 'banking:payroll' %}">Payroll Payments</a>{% endif %}
+</p>
+<h2>Bank Accounts</h2>
+<table>
+  <thead><tr><th>Account</th><th>Latest statement date</th><th>Statement balance</th><th>Unreconciled</th></tr></thead>
+  <tbody>
+    {% for a in accounts %}
+    <tr>
+      <td><a href="?account={{ a.pk }}">{{ a }}</a></td>
+      <td>{{ a.latest_date|default_if_none:"—" }}</td>
+      <td>{{ a.latest_balance|default_if_none:"—" }} {{ a.currency }}</td>
+      <td><a href="?account={{ a.pk }}&amp;status=unmatched">{{ a.unmatched }}</a></td>
+    </tr>
+    {% empty %}<tr><td colspan="4">No bank accounts have been added.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% if can_manage %}
+<form method="post" action="{% url 'banking:account' %}">
+  {% csrf_token %}
+  <label>Account name <input name="name" required maxlength="120"></label>
+  <label>Account number <input name="number" required maxlength="80"></label>
+  <button type="submit">Add UGX Account</button>
+</form>
+{% endif %}
+<h2>Transaction Queue</h2>
+<form method="get">
+  <label>Account <select name="account"><option value="">All accounts</option>
+    {% for a in accounts %}<option value="{{ a.pk }}" {% if a.pk|stringformat:"s" == filters.account %}selected{% endif %}>{{ a }}</option>{% endfor %}
+  </select></label>
+  <label>From <input type="date" name="start" value="{{ filters.start }}"></label>
+  <label>To <input type="date" name="end" value="{{ filters.end }}"></label>
+  <label>Status <select name="status">
+    <option value="">All</option>
+    <option value="unmatched" {% if filters.status == "unmatched" %}selected{% endif %}>Unmatched</option>
+    <option value="matched" {% if filters.status == "matched" %}selected{% endif %}>Resolved</option>
+  </select></label>
+  <button type="submit">Filter</button>
+</form>
+<table>
+  <thead><tr><th>Date</th><th>Account</th><th>Reference</th><th>Description</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
+  <tbody>
+    {% for entry in page %}
+    <tr>
+      <td>{{ entry.date }}</td><td>{{ entry.account }}</td><td>{{ entry.reference }}</td>
+      <td>{{ entry.description }}</td><td>{{ entry.amount }}</td><td>{{ entry.kind|default:"Unmatched" }}</td>
+      <td><a href="{% url 'banking:match' entry.pk %}">{% if entry.kind or not can_reconcile or entry.statement.state != "imported" %}View{% else %}Find Match{% endif %}</a></td>
+    </tr>
+    {% empty %}<tr><td colspan="7">No transactions match these filters.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% include "banking/pagination.html" %}
+<h2>Recent Statements</h2>
+<ul>
+  {% for statement in statements %}
+  <li><a href="{% url 'banking:detail' statement.pk %}">{{ statement.filename }}</a> · {{ statement.account }} · {{ statement.state }}</li>
+  {% empty %}<li>No imported statements.</li>{% endfor %}
+</ul>
+{% endblock %}

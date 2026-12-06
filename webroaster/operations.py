@@ -9,20 +9,23 @@ from xml.etree import ElementTree as ET
 
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import Q
-from django.http import HttpResponse, JsonResponse
-from django.shortcuts import get_object_or_404, redirect
+from django.db.models import F, Q
+from django.http import Http404, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
 from .access import can_access_model, require_model_access, require_view_access
+from .client_notifications import notify_expiring_contracts
 from .forms_operations import DutyRosterExportForm, DutyRosterUploadForm, IncidentGuardsOnDutyMixin, IncidentManagementForm, SupervisorDutyChecklistForm
 from .models import (
     Asset,
     AssetAssignment,
     Attendance,
+    ClientUserAccess,
     Expense,
     Client,
     Contract,
@@ -35,10 +38,12 @@ from .models import (
     Paymee,
     Payment,
     RosterAssignment,
+    PatrolRoute,
     PatrolSession,
     Salary,
     Shift,
     Site,
+    SupervisorVisit,
 )
 from .views import AssetStockGroup, asset_stock_groups, render_page
 
@@ -1466,6 +1471,433 @@ def supervisor_checklist(request):
     }
     return render_page(request, "webroaster/supervisor_checklist.html", context, "deployments")
 
+
+@login_required(login_url="webroaster:client_portal_login")
+def client_service_report(request):
+    if request.user.is_staff or request.user.is_superuser:
+        raise PermissionDenied("Sign in with a separate client portal account.")
+
+    access_rows = list(
+        ClientUserAccess.objects.filter(
+            user=request.user,
+            is_active=True,
+        )
+        .filter(
+            Q(contract__isnull=True, can_view_all_contracts=True)
+            | Q(contract__client_id=F("client_id"))
+        )
+        .filter(Q(can_view_service_reports=True) | Q(can_view_invoices=True))
+        .values_list(
+            "client_id", "contract_id", "can_view_all_contracts",
+            "can_view_service_reports", "can_view_invoices",
+        )
+    )
+    if not access_rows:
+        raise PermissionDenied("Your account is not authorized to view this client portal.")
+
+    service_access = [
+        (client_id, contract_id)
+        for client_id, contract_id, _all_contracts, can_view_service, _can_view_invoices in access_rows
+        if can_view_service
+    ]
+    invoice_access = [
+        (client_id, contract_id)
+        for client_id, contract_id, _all_contracts, _can_view_service, can_view_invoices in access_rows
+        if can_view_invoices
+    ]
+    show_service_reports = bool(service_access)
+    show_invoices = bool(invoice_access)
+    site_access_filter = Q(pk__in=[])
+    for client_id, contract_id in service_access:
+        if contract_id is None:
+            site_access_filter |= Q(client_id=client_id)
+        else:
+            site_access_filter |= Q(client_id=client_id, contract_id=contract_id)
+    authorized_sites = Site.objects.filter(site_access_filter).select_related("client").order_by(
+        "client__client_name", "site_name"
+    )
+
+    invoice_access_filter = Q(pk__in=[])
+    for client_id, contract_id in invoice_access:
+        if contract_id is None:
+            invoice_access_filter |= Q(client_id=client_id)
+        else:
+            invoice_access_filter |= Q(client_id=client_id, contract_id=contract_id)
+    invoices = list(
+        Invoice.objects.filter(invoice_access_filter, status__in=("sent", "paid", "overdue"))
+        .select_related("client", "contract")
+        .prefetch_related("payments")
+        .order_by("-invoice_date", "-invoice_id")
+    )
+    invoice_rows = []
+    total_invoiced = Decimal("0.00")
+    total_paid = Decimal("0.00")
+    total_outstanding = Decimal("0.00")
+    for invoice in invoices:
+        paid = sum((payment.amount for payment in invoice.payments.all()), Decimal("0.00"))
+        balance = max(invoice.total_amount - paid, Decimal("0.00"))
+        invoice_rows.append({"invoice": invoice, "paid": paid, "balance": balance})
+        total_invoiced += invoice.total_amount
+        total_paid += paid
+        total_outstanding += balance
+    receipts = (
+        Payment.objects.filter(invoice_id__in=[invoice.pk for invoice in invoices])
+        .select_related("invoice", "invoice__client", "invoice__contract")
+        .order_by("-payment_date", "-payment_id")
+    )
+
+    today = timezone.localdate()
+    period_value = request.GET.get("reporting_period", "").strip()
+    period_errors = []
+    try:
+        period_start = date.fromisoformat(f"{period_value}-01") if period_value else today.replace(day=1)
+    except ValueError:
+        period_start = today.replace(day=1)
+        period_errors.append("Choose a valid reporting month.")
+    if period_start.month == 12:
+        next_month = period_start.replace(year=period_start.year + 1, month=1, day=1)
+    else:
+        next_month = period_start.replace(month=period_start.month + 1, day=1)
+    period_end = next_month - timedelta(days=1)
+    now = timezone.now()
+
+    sites = authorized_sites
+    selected_site_id = request.GET.get("site", "").strip()
+    if selected_site_id:
+        try:
+            selected_site_pk = int(selected_site_id)
+        except ValueError:
+            raise Http404("Site not found.")
+        sites = sites.filter(pk=selected_site_pk)
+        if not sites.exists():
+            raise Http404("Site not found.")
+    report_sites = list(sites)
+
+    routes_by_site = {site.pk: [] for site in report_sites}
+    for route in PatrolRoute.objects.filter(site__in=report_sites, is_active=True).prefetch_related("checkpoints"):
+        routes_by_site[route.site_id].append({
+            "route": route,
+            "checkpoint_count": sum(1 for checkpoint in route.checkpoints.all() if checkpoint.is_active),
+        })
+
+    site_rows = {
+        site.pk: {
+            "site": site,
+            "routes": routes_by_site[site.pk],
+            "required_patrols": 0,
+            "completed_patrols": 0,
+            "missed_patrols": 0,
+            "pending_patrols": 0,
+            "missed_checkpoints": 0,
+            "required_supervisor_visits": site.required_supervisor_visits_per_month,
+            "scheduled_supervisor_visit_records": 0,
+            "completed_supervisor_visits": 0,
+            "missed_supervisor_visits": 0,
+            "pending_supervisor_visits": 0,
+            "recorded_missed_supervisor_visits": 0,
+            "verified_guard_checks": 0,
+            "unverified_guard_checks": 0,
+        }
+        for site in report_sites
+    }
+
+    follow_up_rows = []
+    checkpoint_visit_rows = []
+    patrol_sessions = (
+        PatrolSession.objects.filter(
+            site__in=report_sites,
+            started_at__date__range=(period_start, period_end),
+        )
+        .exclude(status="cancelled")
+        .select_related("site", "route")
+        .prefetch_related("route__checkpoints", "checkpoint_visits__checkpoint")
+        .order_by("site__site_name", "started_at")
+    )
+    for session in patrol_sessions:
+        row = site_rows[session.site_id]
+        row["required_patrols"] += 1
+        checkpoints = [checkpoint for checkpoint in session.route.checkpoints.all() if checkpoint.is_active]
+        checkpoint_ids = {checkpoint.pk for checkpoint in checkpoints}
+        visited_ids = {
+            visit.checkpoint_id
+            for visit in session.checkpoint_visits.all()
+            if visit.checkpoint_id in checkpoint_ids
+        }
+        missing_checkpoints = [checkpoint for checkpoint in checkpoints if checkpoint.pk not in visited_ids]
+        is_past_due = session.due_at < now
+        has_patrol_gap = session.status == "missed" or (
+            bool(missing_checkpoints)
+            and (session.status == "completed" or is_past_due)
+        )
+
+        if session.status == "completed" and not missing_checkpoints:
+            row["completed_patrols"] += 1
+        elif has_patrol_gap:
+            row["missed_patrols"] += 1
+        else:
+            row["pending_patrols"] += 1
+        row["missed_checkpoints"] += len(missing_checkpoints) if has_patrol_gap else 0
+        checkpoint_visit_rows.extend({
+            "site": session.site,
+            "route": session.route,
+            "checkpoint": visit.checkpoint,
+            "visited_at": visit.visited_at,
+            "verification_method": visit.get_verification_method_display(),
+        } for visit in session.checkpoint_visits.all())
+
+        if has_patrol_gap:
+            missing_names = ", ".join(checkpoint.checkpoint_name for checkpoint in missing_checkpoints)
+            follow_up_rows.append({
+                "site": session.site,
+                "occurred_at": session.started_at,
+                "requirement": f"Patrol: {session.route.route_name}",
+                "gap": f"Not recorded at checkpoints: {missing_names}" if missing_names else "Patrol was marked missed.",
+                "follow_up": session.remarks.strip() or "Follow-up required; no action note recorded.",
+            })
+
+    supervisor_visits = (
+        SupervisorVisit.objects.filter(
+            site__in=report_sites,
+            visit_started_at__date__range=(period_start, period_end),
+        )
+        .exclude(status="cancelled")
+        .select_related("site", "supervisor")
+        .prefetch_related("guard_verifications")
+        .order_by("site__site_name", "visit_started_at")
+    )
+    supervisor_visit_rows = []
+    for visit in supervisor_visits:
+        row = site_rows[visit.site_id]
+        row["scheduled_supervisor_visit_records"] += 1
+        verifications = list(visit.guard_verifications.all())
+        row["verified_guard_checks"] += sum(1 for item in verifications if item.status != "unverified")
+        row["unverified_guard_checks"] += sum(1 for item in verifications if item.status == "unverified")
+        verification_counts = {}
+        for verification in verifications:
+            status_label = verification.get_status_display()
+            verification_counts[status_label] = verification_counts.get(status_label, 0) + 1
+        is_overdue = visit.visit_started_at < now
+        if visit.status == "completed" and visit.visit_completed_at:
+            row["completed_supervisor_visits"] += 1
+        elif visit.status in ("missed", "completed") or (
+            visit.status in ("scheduled", "in_progress") and is_overdue
+        ):
+            row["recorded_missed_supervisor_visits"] += 1
+            gap = (
+                "Visit is marked completed but has no completion time recorded."
+                if visit.status == "completed"
+                else "Visit was missed or remains incomplete."
+            )
+            follow_up_rows.append({
+                "site": visit.site,
+                "occurred_at": visit.visit_started_at,
+                "requirement": "Supervisor visit",
+                "gap": gap,
+                "follow_up": visit.remarks.strip() or "Follow-up required; no action note recorded.",
+            })
+        else:
+            row["pending_supervisor_visits"] += 1
+        supervisor_visit_rows.append({
+            "site": visit.site,
+            "visit": visit,
+            "verification_count": len(verifications),
+            "verification_summary": "; ".join(
+                f"{status}: {count}" for status, count in verification_counts.items()
+            ) or "No guard checks recorded",
+        })
+
+    for row in site_rows.values():
+        if row["required_supervisor_visits"] == 0:
+            row["required_supervisor_visits"] = row["scheduled_supervisor_visit_records"]
+        unfulfilled_visits = max(
+            row["required_supervisor_visits"] - row["completed_supervisor_visits"],
+            0,
+        )
+        if period_end < today:
+            row["missed_supervisor_visits"] = max(
+                row["recorded_missed_supervisor_visits"],
+                unfulfilled_visits,
+            )
+            row["pending_supervisor_visits"] = 0
+            unrecorded_missed_visits = max(
+                unfulfilled_visits - row["recorded_missed_supervisor_visits"],
+                0,
+            )
+            if unrecorded_missed_visits:
+                follow_up_rows.append({
+                    "site": row["site"],
+                    "occurred_at": timezone.make_aware(datetime.combine(period_end, time.min)),
+                    "requirement": "Supervisor visit target",
+                    "gap": (
+                        f"{unrecorded_missed_visits} of "
+                        f"{row['required_supervisor_visits']} required visits were not completed."
+                    ),
+                    "follow_up": "Follow-up required; no visit or action note was recorded.",
+                })
+        else:
+            row["missed_supervisor_visits"] = row["recorded_missed_supervisor_visits"]
+            row["pending_supervisor_visits"] = max(
+                unfulfilled_visits - row["recorded_missed_supervisor_visits"],
+                0,
+            )
+
+    site_rows = list(site_rows.values())
+    follow_up_rows.sort(key=lambda item: (item["occurred_at"], item["site"].site_name))
+    report_totals = {
+        "sites": len(site_rows),
+        "required_patrols": sum(row["required_patrols"] for row in site_rows),
+        "completed_patrols": sum(row["completed_patrols"] for row in site_rows),
+        "required_supervisor_visits": sum(row["required_supervisor_visits"] for row in site_rows),
+        "completed_supervisor_visits": sum(row["completed_supervisor_visits"] for row in site_rows),
+        "open_follow_ups": len(follow_up_rows),
+    }
+    report_context = {
+        "title": "Client Account Portal",
+        "show_service_reports": show_service_reports,
+        "show_invoices": show_invoices,
+        "reporting_period": period_start.strftime("%Y-%m"),
+        "period_start": period_start,
+        "period_errors": period_errors,
+        "sites": authorized_sites,
+        "selected_site_id": selected_site_id,
+        "site_rows": site_rows,
+        "follow_up_rows": follow_up_rows,
+        "checkpoint_visit_rows": checkpoint_visit_rows,
+        "supervisor_visit_rows": supervisor_visit_rows,
+        "invoice_rows": invoice_rows,
+        "receipts": receipts,
+        "total_invoiced": total_invoiced,
+        "total_paid": total_paid,
+        "total_outstanding": total_outstanding,
+        "report_totals": report_totals,
+        "client_accounts": Client.objects.filter(
+            pk__in={access[0] for access in access_rows},
+        ).order_by("client_name"),
+    }
+
+    export_format = request.GET.get("export")
+    if export_format == "csv":
+        if not show_service_reports:
+            raise PermissionDenied("Your account is not authorized to export service reports.")
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = (
+            f'attachment; filename="client-service-report-{period_start:%Y-%m}.csv"'
+        )
+        writer = csv.writer(response)
+        writer.writerow([
+            "Client", "Site", "Reporting period", "Requirement",
+            "Required", "Completed", "Missed", "Pending", "Follow-up",
+        ])
+        for row in site_rows:
+            site = row["site"]
+            writer.writerow([
+                site.client.client_name,
+                site.site_name,
+                period_start.strftime("%Y-%m"),
+                "Patrols",
+                row["required_patrols"],
+                row["completed_patrols"],
+                row["missed_patrols"],
+                row["pending_patrols"],
+                "; ".join(
+                    f'{item["requirement"]}: {item["gap"]} ({item["follow_up"]})'
+                    for item in follow_up_rows if item["site"].pk == site.pk and item["requirement"].startswith("Patrol:")
+                ),
+            ])
+            writer.writerow([
+                site.client.client_name,
+                site.site_name,
+                period_start.strftime("%Y-%m"),
+                "Supervisor visits",
+                row["required_supervisor_visits"],
+                row["completed_supervisor_visits"],
+                row["missed_supervisor_visits"],
+                row["pending_supervisor_visits"],
+                "; ".join(
+                    f'{item["gap"]} ({item["follow_up"]})'
+                    for item in follow_up_rows
+                    if item["site"].pk == site.pk and item["requirement"].startswith("Supervisor visit")
+                ),
+            ])
+            writer.writerow([
+                site.client.client_name,
+                site.site_name,
+                period_start.strftime("%Y-%m"),
+                "Guard verifications",
+                row["verified_guard_checks"] + row["unverified_guard_checks"],
+                row["verified_guard_checks"],
+                row["unverified_guard_checks"],
+                0,
+                "",
+            ])
+        return response
+
+    if export_format in {"xlsx", "pdf"}:
+        if not (show_service_reports or show_invoices):
+            raise PermissionDenied("Your account is not authorized to export client reports.")
+        from .client_reports import client_service_excel_response, client_service_pdf_response
+
+        if export_format == "xlsx":
+            return client_service_excel_response(report_context)
+        return client_service_pdf_response(report_context)
+
+    return render(request, "webroaster/client_service_report.html", report_context)
+
+
+@login_required(login_url="webroaster:client_portal_login")
+def client_payment_receipt(request, pk):
+    if request.user.is_staff or request.user.is_superuser:
+        raise PermissionDenied("Sign in with a separate client portal account.")
+
+    allowed_contracts = list(
+        ClientUserAccess.objects.filter(
+            user=request.user,
+            is_active=True,
+            can_view_invoices=True,
+        ).filter(
+            Q(contract__isnull=True, can_view_all_contracts=True)
+            | Q(contract__client_id=F("client_id")),
+        ).values_list("client_id", "contract_id")
+    )
+    if not allowed_contracts:
+        raise PermissionDenied("Your account is not authorized to view client receipts.")
+
+    receipt_scope = Q(pk__in=[])
+    for client_id, contract_id in allowed_contracts:
+        if contract_id is None:
+            receipt_scope |= Q(invoice__client_id=client_id)
+        else:
+            receipt_scope |= Q(invoice__client_id=client_id, invoice__contract_id=contract_id)
+    payment = get_object_or_404(
+        Payment.objects.filter(
+            receipt_scope,
+            invoice__status__in=("sent", "paid", "overdue"),
+        ).select_related("invoice", "invoice__client", "invoice__contract"),
+        pk=pk,
+    )
+    prior_payments = Payment.objects.filter(invoice=payment.invoice).filter(
+        Q(payment_date__lt=payment.payment_date)
+        | Q(payment_date=payment.payment_date, payment_id__lt=payment.payment_id)
+    )
+    prior_paid = sum((item.amount for item in prior_payments), Decimal("0.00"))
+    total_paid_to_date = prior_paid + payment.amount
+    payment_record = Paymee.objects.filter(invoice=payment.invoice).first()
+    context = {
+        "company_name": getattr(settings, "COMPANY_NAME", "NewCompany"),
+        "payment": payment,
+        "invoice": payment.invoice,
+        "client": payment.invoice.client,
+        "contract": payment.invoice.contract,
+        "currency": payment_record.currency if payment_record else "UGX",
+        "receipt_number": f"RCT-{payment.payment_id:06d}",
+        "prior_paid": prior_paid,
+        "balance_before": max(payment.invoice.total_amount - prior_paid, Decimal("0.00")),
+        "total_paid_to_date": total_paid_to_date,
+        "balance_after": max(payment.invoice.total_amount - total_paid_to_date, Decimal("0.00")),
+    }
+    return render(request, "webroaster/client_payment_receipt.html", context)
+
+
 def asset_store_report(request):
     require_view_access(request, "asset_store_report")
     assets = Asset.objects.prefetch_related("assignments").order_by("asset_type", "asset_number")
@@ -1635,6 +2067,10 @@ def asset_assignment_report(request):
 def contract_management_report(request):
     require_view_access(request, "contract_report")
     today = timezone.localdate()
+    notification_failures = notify_expiring_contracts(request, today)
+    for failure in notification_failures:
+        messages.warning(request, failure)
+    expiry_cutoff = today + timedelta(days=Contract.EXPIRY_NOTICE_DAYS)
     reporting_period = request.GET.get("reporting_period", "").strip()
     try:
         if reporting_period:
@@ -1657,7 +2093,21 @@ def contract_management_report(request):
     contracts = Contract.objects.select_related("client", "responsible_officer").prefetch_related("sites", "invoices", "expenses")
     if client_id:
         contracts = contracts.filter(client_id=client_id)
-    if status_filter:
+    if status_filter == "active":
+        contracts = contracts.filter(
+            contract_start_date__lte=today,
+            contract_end_date__gt=expiry_cutoff,
+        ).exclude(contract_status="terminated")
+    elif status_filter == "pending":
+        contracts = contracts.filter(contract_start_date__gt=today).exclude(contract_status="terminated")
+    elif status_filter == "expired":
+        contracts = contracts.filter(contract_end_date__lt=today).exclude(contract_status="terminated")
+    elif status_filter == "expiring":
+        contracts = contracts.filter(
+            contract_start_date__lte=today,
+            contract_end_date__range=(today, expiry_cutoff),
+        ).exclude(contract_status="terminated")
+    elif status_filter == "terminated":
         contracts = contracts.filter(contract_status=status_filter)
     if site_id:
         contracts = contracts.filter(sites__pk=site_id)
@@ -1700,7 +2150,7 @@ def contract_management_report(request):
             status = "Expired"
         elif contract.contract_start_date > today:
             status = "Pending"
-        elif days_remaining <= 30:
+        elif days_remaining <= Contract.EXPIRY_NOTICE_DAYS:
             status = "Expiring in 30 days"
         elif days_remaining <= 60:
             status = "Expiring in 60 days"
@@ -1855,6 +2305,11 @@ def contract_management_report(request):
         "sites": Site.objects.select_related("client").all().order_by("client__client_name", "site_name"),
         "selected_contract": selected_contract,
         "today": today,
+        "expiry_summary": {
+            "expired": sum(row["status"] == "Expired" for row in rows),
+            "expiring": sum(row["status"] == "Expiring in 30 days" for row in rows),
+            "active": sum(row["status"] == "Active" for row in rows),
+        },
     }
     return render_page(request, "webroaster/contract_management_report.html", context, "contracts")
 

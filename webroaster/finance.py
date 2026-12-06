@@ -1496,7 +1496,7 @@ def create_split_site_invoices(form):
             amendment_amount=Decimal("0.00"),
             amendment_reason="",
             tax_rate=data["tax_rate"],
-            status=data["status"],
+            status="sent",
         )
         invoice.sites.set([site])
         invoice.save(update_fields=invoice_update_fields())

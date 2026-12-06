@@ -10,6 +10,12 @@
         <h1>Payroll</h1>
     </div>
     <div class="actions">
+        {% load banking_access %}
+        {% banking_payroll_visible request.user as can_open_payroll_banking %}
+        {% url 'banking:payroll' as payroll_banking_url %}
+        {% if can_open_payroll_banking and payroll_banking_url %}
+        <a class="btn" href="{{ payroll_banking_url }}">Payroll Payments in Banking</a>
+        {% endif %}
         <a class="btn primary" href="{% url 'webroaster:list' 'salaries' %}">Salary Records</a>
         <a class="btn" href="{% url 'webroaster:list' 'advances' %}">Salary Advances</a>
         <a class="btn" href="{% url 'webroaster:advance_notifications' %}">Advance Notifications</a>

@@ -108,7 +108,7 @@ class RegionForm(StyledModelForm):
 class SiteForm(StyledModelForm):
     class Meta:
         model = Site
-        fields = ["region", "client", "contract", "site_name", "site_address", "status", "status_reason", "day_shift_guards", "night_shift_guards", "guards"]
+        fields = ["region", "client", "contract", "site_name", "site_address", "status", "status_reason", "day_shift_guards", "night_shift_guards", "required_supervisor_visits_per_month", "guards"]
         widgets = {"guards": forms.SelectMultiple(attrs={"size": 10})}
 
     def __init__(self, *args, **kwargs):
