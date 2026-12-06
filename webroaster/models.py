@@ -201,16 +201,33 @@ class ClientUserAccess(models.Model):
     access_id = models.AutoField(primary_key=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="client_access")
     client = models.ForeignKey("Client", on_delete=models.CASCADE, related_name="user_access")
+    contract = models.ForeignKey(
+        "Contract",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="client_user_access",
+        help_text="Select a contract to limit this access. Blank alone does not grant client-wide access.",
+    )
+    can_view_all_contracts = models.BooleanField(
+        default=False,
+        help_text="Allow access to all contracts belonging to this client.",
+    )
     can_view_invoices = models.BooleanField(default=True)
     can_view_incidents = models.BooleanField(default=True)
     can_view_attendance = models.BooleanField(default=True)
     can_view_service_reports = models.BooleanField(
         default=False,
-        help_text="Allow the linked user to view monthly reports for this client's sites.",
+        help_text="Allow monthly reports for the selected contract's sites, or all client sites when client-wide access is enabled.",
     )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    def clean(self):
+        super().clean()
+        if self.contract_id and self.client_id and self.contract.client_id != self.client_id:
+            raise ValidationError({"contract": "Select a contract belonging to the selected client."})
 
     def __str__(self):
         return f"{self.user} - {self.client}"

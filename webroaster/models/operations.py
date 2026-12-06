@@ -1394,6 +1394,7 @@ class RosterAssignment(models.Model):
     site = models.ForeignKey(Site, on_delete=models.CASCADE, related_name="roster_assignments")
     post = models.ForeignKey(SitePost, on_delete=models.SET_NULL, blank=True, null=True, related_name="roster_assignments")
     shift = models.ForeignKey(Shift, on_delete=models.SET_NULL, blank=True, null=True, related_name="roster_assignments")
+    shift_type = models.CharField(max_length=20, blank=True, default="", editable=False)
     deployment = models.ForeignKey(Deployment, on_delete=models.SET_NULL, blank=True, null=True, related_name="roster_assignments")
     date = models.DateField()
     ASSIGNMENT_TYPE_CHOICES = [
@@ -1417,12 +1418,24 @@ class RosterAssignment(models.Model):
 
     def clean(self):
         super().clean()
+        self.shift_type = self.shift.shift_type if self.shift_id else ""
         if self.roster_id and self.date and not (self.roster.period_start <= self.date <= self.roster.period_end):
             raise ValidationError("Assignment date must fall within the roster period.")
         if self.post_id and self.site_id and self.post.site_id != self.site_id:
             raise ValidationError("Selected post does not belong to the selected site.")
         if self.guard_id and self.site_id and self.date and not Attendance.employee_has_deployment_area(self.guard, self.site, self.date):
             raise ValidationError("This guard is outside the selected site's deployment area.")
+        if self.guard_id and self.site_id and self.date:
+            duplicate_assignment = RosterAssignment.objects.filter(
+                guard_id=self.guard_id,
+                site_id=self.site_id,
+                date=self.date,
+                shift_type=self.shift_type,
+            )
+            if self.pk:
+                duplicate_assignment = duplicate_assignment.exclude(pk=self.pk)
+            if duplicate_assignment.exists():
+                raise ValidationError({"guard": "This guard is already assigned to this site for this shift and date."})
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -1440,6 +1453,10 @@ class RosterAssignment(models.Model):
         ]
         constraints = [
             models.UniqueConstraint(fields=["guard", "date", "shift"], name="uniq_guard_roster_shift"),
+            models.UniqueConstraint(
+                fields=["guard", "site", "date", "shift_type"],
+                name="uniq_guard_site_date_shift_type",
+            ),
         ]
 
 

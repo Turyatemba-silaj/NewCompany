@@ -3,6 +3,7 @@
 <p><a href="{% url 'banking:workflow' %}">Payroll Run Workflow</a></p>
 <h1>Payroll Run #{{ run.pk }}</h1>
 <p>{{ run.period }} · {{ run.period.start_date }} to {{ run.period.end_date }} · {{ workflow.get_stage_display }}</p>
+<p><a href="{% url 'banking:workflow_reconciliation' workflow.pk %}">Review payroll reconciliation and attendance</a></p>
 <table>
   <thead><tr><th>Employee</th><th>Gross (UGX)</th><th>Deductions (UGX)</th><th>Net (UGX)</th></tr></thead>
   <tbody>{% for line in lines %}
@@ -10,7 +11,7 @@
   {% endfor %}</tbody>
   <tfoot><tr><th>Total</th><td>{{ run.total_gross }}</td><td>{{ run.total_deductions }}</td><td>{{ run.total_net }}</td></tr></tfoot>
 </table>
-{% if actions %}
+{% if "pay" in actions or "submit" in actions or "recalculate" in actions or "verify" in actions %}
 <form method="post" action="{% url 'banking:workflow_action' workflow.pk %}">
   {% csrf_token %}
   {% if payment_form %}
@@ -21,8 +22,8 @@
   {% if "submit" in actions %}<button name="action" value="submit">Submit for Verification</button>{% endif %}
   {% if "recalculate" in actions %}<button name="action" value="recalculate">Recalculate</button>{% endif %}
   {% if "verify" in actions %}<button name="action" value="verify">Verify Payroll</button>{% endif %}
-  {% if "approve" in actions %}<button name="action" value="approve">Approve Payment</button>{% endif %}
 </form>
+{% endif %}
 {% if "return_verification" in actions or "return_approval" in actions %}
 <form method="post" action="{% url 'banking:workflow_action' workflow.pk %}">
   {% csrf_token %}
@@ -30,7 +31,6 @@
   {% if "return_verification" in actions %}<button name="action" value="return_verification">Return for Correction</button>
   {% else %}<button name="action" value="return_approval">Return for Correction</button>{% endif %}
 </form>
-{% endif %}
 {% endif %}
 {% if workflow.stage == "paid" and can_bank %}<p><a href="{% url 'banking:payroll' %}">View Bank Matching Status</a></p>{% endif %}
 <h2>Audit History</h2>

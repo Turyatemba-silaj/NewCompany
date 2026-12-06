@@ -13,6 +13,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
 
 from .access import employee_for_user, require_model_access
+from .client_notifications import notify_invoice_issued
 from .finance import (
     create_split_site_invoices,
     invoice_item_formset_has_rows,
@@ -583,6 +584,7 @@ def model_create(request, model_name):
     if model_name == "invoices":
         invoice_instance = Invoice()
         form = config["form"](request.POST or None, request.FILES or None, instance=invoice_instance, required_only=config.get("required_only", True))
+        form.fields.pop("status", None)
         item_post_data = invoice_item_post_data(request)
         has_invoice_items = request.method != "POST" or item_post_data is not None
         invoice_item_formset = InvoiceBillableItemFormSet(item_post_data if has_invoice_items else None, instance=invoice_instance, prefix="items")
@@ -598,15 +600,29 @@ def model_create(request, model_name):
                         invoices = create_split_site_invoices(form)
                     if has_invoice_items and invoice_item_formset_has_rows(invoice_item_formset):
                         messages.info(request, "Provisional items are only added in the consolidated invoice option, so they were not duplicated across site invoices.")
-                    messages.success(request, f"{len(invoices)} site invoice(s) created with separate invoice numbers.")
+                    notification_failures = [
+                        result["error"]
+                        for result in (notify_invoice_issued(invoice, request) for invoice in invoices)
+                        if not result["sent"]
+                    ]
+                    messages.success(request, f"{len(invoices)} site invoice(s) issued with separate invoice numbers.")
+                    for failure in notification_failures:
+                        messages.warning(request, failure)
                     return redirect("webroaster:list", model_name=model_name)
             else:
-                invoice = form.save()
-                if has_invoice_items:
-                    invoice_item_formset.instance = invoice
-                    invoice_item_formset.save()
-                invoice.save(update_fields=invoice_update_fields())
-                messages.success(request, "Invoice created successfully. Guarding services and provisional items are included on one invoice.")
+                with transaction.atomic():
+                    invoice = form.save(commit=False)
+                    invoice.status = "sent"
+                    invoice.save()
+                    form.save_m2m()
+                    if has_invoice_items:
+                        invoice_item_formset.instance = invoice
+                        invoice_item_formset.save()
+                    invoice.save(update_fields=invoice_update_fields())
+                notification = notify_invoice_issued(invoice, request)
+                messages.success(request, "Invoice issued successfully. Guarding services and provisional items are included on one invoice.")
+                if not notification["sent"]:
+                    messages.warning(request, notification["error"])
                 return redirect("webroaster:detail", model_name=model_name, pk=invoice.pk)
         context = {
             "model_name": model_name,
@@ -616,6 +632,7 @@ def model_create(request, model_name):
             "invoice_item_formset": invoice_item_formset,
             "invoice_item_prices_json": invoice_item_price_payload(),
             "submit_label": "Save Invoice",
+            "invoice_issue_notice": "Saving this invoice issues it and emails the client contact.",
         }
         return render_page(request, "webroaster/model_form.html", context, model_name)
 
@@ -838,6 +855,7 @@ def model_update(request, model_name, pk):
         )
 
     if request.method == "POST":
+        previous_invoice_status = obj.status if model_name == "invoices" else None
         form_is_valid = form.is_valid()
         formset_is_valid = deliverable_formset is None or deliverable_formset.is_valid()
         invoice_items_are_valid = invoice_item_formset is None or not has_invoice_items or invoice_item_formset.is_valid()
@@ -862,6 +880,10 @@ def model_update(request, model_name, pk):
                 proforma_item_formset.instance = obj
                 proforma_item_formset.save()
                 obj.save(update_fields=["subtotal_amount", "tax_amount", "total_amount", "status", "purchase_order", "updated_at"])
+            if model_name == "invoices" and previous_invoice_status != "sent" and obj.status == "sent":
+                notification = notify_invoice_issued(obj, request)
+                if not notification["sent"]:
+                    messages.warning(request, notification["error"])
             messages.success(request, f"{config['title']} record updated successfully.")
             return redirect("webroaster:detail", model_name=model_name, pk=obj.pk)
 

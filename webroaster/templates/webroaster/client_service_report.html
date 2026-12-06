@@ -1,168 +1,234 @@
 {% extends "webroaster/public_base.html" %}
+{% load format_values %}
 
-{% block title %}{{ title }}{% endblock %}
+{% block title %}{{ title }} | NewCompany{% endblock %}
 
 {% block content %}
-<section class="section">
-  <article class="card">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+<style>
+  #client-account-report { --report-ink:#17324d; --report-muted:#607487; --report-line:#dce5eb; --report-pale:#f3f7fa; --report-teal:#087e8b; }
+  #client-account-report .report-card { padding:clamp(18px,3vw,34px); border:1px solid var(--report-line); border-radius:16px; box-shadow:0 12px 35px rgba(23,50,77,.08); }
+  #client-account-report .report-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; flex-wrap:wrap; padding-bottom:22px; border-bottom:1px solid var(--report-line); }
+  #client-account-report .client-account-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px; margin:18px 0; }
+  #client-account-report .client-account-item { padding:15px 17px; border:1px solid var(--report-line); border-radius:10px; background:var(--report-pale); }
+  #client-account-report .client-account-item h2 { margin:0 0 8px; color:var(--report-ink); font-size:1rem; }
+  #client-account-report .client-account-item p { margin:4px 0; color:var(--report-muted); font-size:.88rem; }
+  #client-account-report h1 { margin:0 0 8px; color:var(--report-ink); letter-spacing:-.03em; }
+  #client-account-report .report-subtitle { max-width:680px; margin:0; color:var(--report-muted); }
+  #client-account-report .report-period { display:inline-flex; margin-top:14px; padding:6px 11px; border-radius:999px; background:#e9f4f5; color:#075d68; font-size:.86rem; font-weight:700; }
+  #client-account-report .report-toolbar { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; flex-wrap:wrap; margin:22px 0; padding:16px; border:1px solid var(--report-line); border-radius:12px; background:var(--report-pale); }
+  #client-account-report .report-filters, #client-account-report .report-actions { display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap; }
+  #client-account-report .report-filters label { display:grid; gap:5px; color:var(--report-ink); font-size:.83rem; font-weight:700; }
+  #client-account-report input, #client-account-report select { min-height:40px; padding:8px 10px; border:1px solid #bdcbd5; border-radius:7px; background:#fff; color:var(--report-ink); }
+  #client-account-report .report-actions { align-items:center; }
+  #client-account-report .report-actions .btn { min-height:40px; display:inline-flex; align-items:center; justify-content:center; text-decoration:none; white-space:nowrap; }
+  #client-account-report .report-actions .excel { border-color:#20744a; color:#17633f; }
+  #client-account-report .report-actions .pdf { border-color:#a34343; color:#8d3535; }
+  #client-account-report .report-callout { margin:18px 0; padding:13px 16px; border-left:4px solid var(--report-teal); border-radius:5px; background:#f0f8f8; color:#395668; font-size:.9rem; }
+  #client-account-report .report-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin:20px 0 28px; }
+  #client-account-report .report-kpi { min-height:88px; padding:16px; border:1px solid var(--report-line); border-radius:11px; background:#fff; }
+  #client-account-report .report-kpi span { display:block; color:var(--report-muted); font-size:.78rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
+  #client-account-report .report-kpi strong { display:block; margin-top:7px; color:var(--report-ink); font-size:1.55rem; line-height:1.2; }
+  #client-account-report .report-section { margin-top:30px; }
+  #client-account-report .report-section h2 { margin:0 0 12px; padding-bottom:9px; border-bottom:1px solid var(--report-line); color:var(--report-ink); font-size:1.18rem; }
+  #client-account-report .report-table-wrap { overflow:auto; border:1px solid var(--report-line); border-radius:10px; }
+  #client-account-report .report-table { width:100%; min-width:680px; border-collapse:collapse; font-size:.88rem; }
+  #client-account-report .report-table th { padding:11px 12px; background:var(--report-ink); color:#fff; text-align:left; font-size:.76rem; letter-spacing:.035em; white-space:nowrap; }
+  #client-account-report .report-table td { padding:10px 12px; border-top:1px solid var(--report-line); color:#2b3f50; vertical-align:top; }
+  #client-account-report .report-table tbody tr:nth-child(even) { background:#f7fafc; }
+  #client-account-report .report-table tfoot th, #client-account-report .report-table tfoot td { background:var(--report-pale); color:var(--report-ink); font-weight:700; }
+  #client-account-report .report-total { margin:0 0 14px; color:var(--report-muted); }
+  #client-account-report .report-empty { color:var(--report-muted); text-align:center; }
+  #client-account-report .report-signout { flex-shrink:0; }
+  @media(max-width:720px) {
+    #client-account-report .report-toolbar, #client-account-report .report-filters, #client-account-report .report-actions { width:100%; }
+    #client-account-report .report-filters label { flex:1 1 150px; }
+    #client-account-report .report-actions .btn { flex:1 1 120px; }
+    #client-account-report .report-signout { width:100%; }
+  }
+  @media print {
+    @page { size:landscape; margin:12mm; }
+    body { background:#fff !important; }
+    .site-header, .site-footer, .messages, #client-account-report .report-toolbar, #client-account-report .report-signout { display:none !important; }
+    #client-account-report { max-width:none; margin:0; padding:0; }
+    #client-account-report .report-card { padding:0; border:0; box-shadow:none; }
+    #client-account-report .report-table-wrap { overflow:visible; border:0; }
+    #client-account-report .report-table { min-width:0; font-size:8pt; }
+    #client-account-report .report-table th { background:#17324d !important; color:white !important; print-color-adjust:exact; -webkit-print-color-adjust:exact; }
+    #client-account-report .report-section, #client-account-report tr { break-inside:avoid; }
+    #client-account-report a { color:inherit; }
+  }
+</style>
+
+<section class="section" id="client-account-report">
+  <article class="card report-card">
+    <div class="report-heading">
       <div>
         <h1>{{ title }}</h1>
-        <p>Patrol, checkpoint, supervisor visit, and guard-verification results for sites linked to your account.</p>
+        <p class="report-subtitle">A clear monthly view of contract supervision, site activity, invoices and payment receipts.</p>
+        {% if show_service_reports %}<span class="report-period">{{ reporting_period }}</span>{% endif %}
       </div>
-      <form method="post" action="{% url 'webroaster:client_portal_logout' %}">
+      <form class="report-signout" method="post" action="{% url 'webroaster:client_portal_logout' %}">
         {% csrf_token %}
         <button class="btn" type="submit">Sign out</button>
       </form>
     </div>
 
-    <form method="get" style="display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:18px 0">
-      <label>Reporting month
-        <input type="month" name="reporting_period" value="{{ reporting_period }}">
-      </label>
-      <label>Site
-        <select name="site">
-          <option value="">All your sites</option>
-          {% for site in sites %}
-            <option value="{{ site.pk }}" {% if selected_site_id == site.pk|stringformat:'s' %}selected{% endif %}>
-              {{ site.client.client_name }} — {{ site.site_name }}
-            </option>
-          {% endfor %}
-        </select>
-      </label>
-      <button class="btn primary" type="submit">View report</button>
-      <a class="btn" href="?reporting_period={{ reporting_period }}{% if selected_site_id %}&site={{ selected_site_id }}{% endif %}&export=csv">Download CSV</a>
-      <button class="btn" type="button" onclick="window.print()">Print</button>
-    </form>
-    {% for error in period_errors %}<p role="alert">{{ error }}</p>{% endfor %}
-    <p>Patrol requirements are scheduled from active routes and deployments. The site's monthly supervisor-visit target remains required even if a visit was not scheduled; planned visits should also be entered as scheduled records. Cancelled visits are excluded. Open gaps remain listed, with follow-up notes taken from the patrol or supervisor visit record.</p>
+    <div class="client-account-list" aria-label="Client account contacts">
+      {% for client in client_accounts %}
+      <section class="client-account-item">
+        <h2>{{ client.client_name }}</h2>
+        <p><strong>Account contact:</strong> {{ client.contact_person }}</p>
+        <p><strong>Email:</strong> {{ client.email }}</p>
+        <p><strong>Phone:</strong> {{ client.phone_number }}</p>
+      </section>
+      {% endfor %}
+    </div>
 
-    <h2>Agreed patrol routes</h2>
-    <div style="overflow-x:auto">
-      <table>
+    {% if show_service_reports or show_invoices %}
+    <div class="report-toolbar">
+      {% if show_service_reports %}
+      <form class="report-filters" method="get">
+        <label>Reporting month
+          <input type="month" name="reporting_period" value="{{ reporting_period }}">
+        </label>
+        <label>Site
+          <select name="site">
+            <option value="">All your sites</option>
+            {% for site in sites %}
+              <option value="{{ site.pk }}" {% if selected_site_id == site.pk|stringformat:'s' %}selected{% endif %}>
+                {{ site.client.client_name }} — {{ site.site_name }}
+              </option>
+            {% endfor %}
+          </select>
+        </label>
+        <button class="btn primary" type="submit">View report</button>
+      </form>
+      {% else %}
+      <p class="report-subtitle">Financial documents available for your account.</p>
+      {% endif %}
+      <nav class="report-actions" aria-label="Download or print report">
+        <a class="btn excel" href="?reporting_period={{ reporting_period }}{% if selected_site_id %}&amp;site={{ selected_site_id }}{% endif %}&amp;export=xlsx">Excel report</a>
+        <a class="btn pdf" href="?reporting_period={{ reporting_period }}{% if selected_site_id %}&amp;site={{ selected_site_id }}{% endif %}&amp;export=pdf">PDF report</a>
+        {% if show_service_reports %}
+        <a class="btn" href="?reporting_period={{ reporting_period }}{% if selected_site_id %}&amp;site={{ selected_site_id }}{% endif %}&amp;export=csv">CSV</a>
+        {% endif %}
+        <button class="btn" type="button" onclick="window.print()">Print</button>
+      </nav>
+    </div>
+    {% endif %}
+
+    {% if show_service_reports %}
+    {% for error in period_errors %}<p role="alert">{{ error }}</p>{% endfor %}
+    <p class="report-callout">Patrol requirements are based on active routes and deployments. Monthly supervisor-visit targets remain in force even when visits were not scheduled. Cancelled visits are excluded; planned visits should be entered as scheduled records. Open gaps include follow-up notes from the patrol or visit record.</p>
+
+    <div class="report-kpis" aria-label="Monthly service overview">
+      <div class="report-kpi"><span>Sites in report</span><strong>{{ report_totals.sites }}</strong></div>
+      <div class="report-kpi"><span>Patrols completed</span><strong>{{ report_totals.completed_patrols }} / {{ report_totals.required_patrols }}</strong></div>
+      <div class="report-kpi"><span>Supervisor visits</span><strong>{{ report_totals.completed_supervisor_visits }} / {{ report_totals.required_supervisor_visits }}</strong></div>
+      <div class="report-kpi"><span>Open follow-ups</span><strong>{{ report_totals.open_follow_ups }}</strong></div>
+    </div>
+
+    <section class="report-section">
+      <h2>Agreed patrol routes</h2>
+      <div class="report-table-wrap"><table class="report-table">
         <thead><tr><th>Client</th><th>Site</th><th>Route</th><th>Interval</th><th>Active checkpoints</th></tr></thead>
         <tbody>
           {% for row in site_rows %}
             {% for configured_route in row.routes %}
-              <tr>
-                <td>{{ row.site.client.client_name }}</td>
-                <td>{{ row.site.site_name }}</td>
-                <td>{{ configured_route.route.route_name }}</td>
-                <td>Every {{ configured_route.route.required_frequency_minutes }} minutes</td>
-                <td>{{ configured_route.checkpoint_count }}</td>
-              </tr>
+              <tr><td>{{ row.site.client.client_name }}</td><td>{{ row.site.site_name }}</td><td>{{ configured_route.route.route_name }}</td><td>Every {{ configured_route.route.required_frequency_minutes }} minutes</td><td>{{ configured_route.checkpoint_count }}</td></tr>
             {% empty %}
-              <tr>
-                <td>{{ row.site.client.client_name }}</td>
-                <td>{{ row.site.site_name }}</td>
-                <td colspan="3">No active patrol route configured</td>
-              </tr>
+              <tr><td>{{ row.site.client.client_name }}</td><td>{{ row.site.site_name }}</td><td colspan="3">No active patrol route configured</td></tr>
             {% endfor %}
           {% empty %}
-            <tr><td colspan="5">No sites are linked to this account.</td></tr>
+            <tr><td colspan="5" class="report-empty">No sites are linked to this account.</td></tr>
           {% endfor %}
         </tbody>
-      </table>
-    </div>
+      </table></div>
+    </section>
 
-    <h2>Agreed supervisor visit targets</h2>
-    <div style="overflow-x:auto">
-      <table>
+    <section class="report-section">
+      <h2>Agreed supervisor visit targets</h2>
+      <div class="report-table-wrap"><table class="report-table">
         <thead><tr><th>Client</th><th>Site</th><th>Required visits per month</th></tr></thead>
         <tbody>
-          {% for row in site_rows %}
-            <tr>
-              <td>{{ row.site.client.client_name }}</td>
-              <td>{{ row.site.site_name }}</td>
-              <td>{{ row.required_supervisor_visits }}</td>
-            </tr>
-          {% empty %}
-            <tr><td colspan="3">No sites are linked to this account.</td></tr>
-          {% endfor %}
+          {% for row in site_rows %}<tr><td>{{ row.site.client.client_name }}</td><td>{{ row.site.site_name }}</td><td>{{ row.required_supervisor_visits }}</td></tr>
+          {% empty %}<tr><td colspan="3" class="report-empty">No sites are linked to this account.</td></tr>{% endfor %}
         </tbody>
-      </table>
-    </div>
+      </table></div>
+    </section>
 
-    <h2>Monthly requirements</h2>
-    <div style="overflow-x:auto">
-      <table>
-        <thead>
-          <tr>
-            <th>Site</th><th>Requirement</th><th>Required</th><th>Completed / Verified</th><th>Missed / Unverified</th><th>Pending</th>
-          </tr>
-        </thead>
+    <section class="report-section">
+      <h2>Monthly requirements</h2>
+      <div class="report-table-wrap"><table class="report-table">
+        <thead><tr><th>Site</th><th>Requirement</th><th>Required</th><th>Completed / Verified</th><th>Missed / Unverified</th><th>Pending</th></tr></thead>
         <tbody>
           {% for row in site_rows %}
             <tr><td rowspan="3">{{ row.site.client.client_name }} — {{ row.site.site_name }}</td><td>Patrols</td><td>{{ row.required_patrols }}</td><td>{{ row.completed_patrols }}</td><td>{{ row.missed_patrols }}</td><td>{{ row.pending_patrols }}</td></tr>
             <tr><td>Supervisor visits</td><td>{{ row.required_supervisor_visits }}</td><td>{{ row.completed_supervisor_visits }}</td><td>{{ row.missed_supervisor_visits }}</td><td>{{ row.pending_supervisor_visits }}</td></tr>
             <tr><td>Guard checks</td><td>{{ row.verified_guard_checks|add:row.unverified_guard_checks }}</td><td>{{ row.verified_guard_checks }}</td><td>{{ row.unverified_guard_checks }}</td><td>0</td></tr>
-          {% empty %}
-            <tr><td colspan="6">No sites are linked to this account.</td></tr>
-          {% endfor %}
+          {% empty %}<tr><td colspan="6" class="report-empty">No sites are linked to this account.</td></tr>{% endfor %}
         </tbody>
-      </table>
-    </div>
+      </table></div>
+    </section>
 
-    <h2>Recorded patrol checkpoints</h2>
-    <div style="overflow-x:auto">
-      <table>
+    <section class="report-section">
+      <h2>Recorded patrol checkpoints</h2>
+      <div class="report-table-wrap"><table class="report-table">
         <thead><tr><th>Site</th><th>Route</th><th>Checkpoint</th><th>Recorded at</th><th>Verification method</th></tr></thead>
         <tbody>
-          {% for row in checkpoint_visit_rows %}
-            <tr>
-              <td>{{ row.site.client.client_name }} — {{ row.site.site_name }}</td>
-              <td>{{ row.route.route_name }}</td>
-              <td>{{ row.checkpoint.checkpoint_name }}</td>
-              <td>{{ row.visited_at }}</td>
-              <td>{{ row.verification_method }}</td>
-            </tr>
-          {% empty %}
-            <tr><td colspan="5">No patrol checkpoint visits were recorded for this reporting month.</td></tr>
-          {% endfor %}
+          {% for row in checkpoint_visit_rows %}<tr><td>{{ row.site.client.client_name }} — {{ row.site.site_name }}</td><td>{{ row.route.route_name }}</td><td>{{ row.checkpoint.checkpoint_name }}</td><td>{{ row.visited_at }}</td><td>{{ row.verification_method }}</td></tr>
+          {% empty %}<tr><td colspan="5" class="report-empty">No patrol checkpoint visits were recorded for this reporting month.</td></tr>{% endfor %}
         </tbody>
-      </table>
-    </div>
+      </table></div>
+    </section>
 
-    <h2>Supervisor visits and verification</h2>
-    <div style="overflow-x:auto">
-      <table>
+    <section class="report-section">
+      <h2>Supervisor visits and verification</h2>
+      <div class="report-table-wrap"><table class="report-table">
         <thead><tr><th>Site</th><th>Visit time</th><th>Supervisor</th><th>Status</th><th>Guard check results</th><th>Visit notes</th></tr></thead>
         <tbody>
-          {% for row in supervisor_visit_rows %}
-            <tr>
-              <td>{{ row.site.client.client_name }} — {{ row.site.site_name }}</td>
-              <td>{{ row.visit.visit_started_at }}</td>
-              <td>{{ row.visit.supervisor|default:"-" }}</td>
-              <td>{{ row.visit.get_status_display }}</td>
-              <td>{{ row.verification_summary }}</td>
-              <td>{{ row.visit.remarks|default:"-" }}</td>
-            </tr>
-          {% empty %}
-            <tr><td colspan="6">No supervisor visits were scheduled for this reporting month.</td></tr>
-          {% endfor %}
+          {% for row in supervisor_visit_rows %}<tr><td>{{ row.site.client.client_name }} — {{ row.site.site_name }}</td><td>{{ row.visit.visit_started_at }}</td><td>{{ row.visit.supervisor|default:"-" }}</td><td>{{ row.visit.get_status_display }}</td><td>{{ row.verification_summary }}</td><td>{{ row.visit.remarks|default:"-" }}</td></tr>
+          {% empty %}<tr><td colspan="6" class="report-empty">No supervisor visits were scheduled for this reporting month.</td></tr>{% endfor %}
         </tbody>
-      </table>
-    </div>
+      </table></div>
+    </section>
 
-    <h2>Missed requirements and follow-up</h2>
-    <div style="overflow-x:auto">
-      <table>
+    <section class="report-section">
+      <h2>Missed requirements and follow-up</h2>
+      <div class="report-table-wrap"><table class="report-table">
         <thead><tr><th>Site</th><th>Date</th><th>Requirement</th><th>Gap</th><th>Follow-up / notes</th></tr></thead>
         <tbody>
-          {% for row in follow_up_rows %}
-            <tr>
-              <td>{{ row.site.client.client_name }} — {{ row.site.site_name }}</td>
-              <td>{{ row.occurred_at }}</td>
-              <td>{{ row.requirement }}</td>
-              <td>{{ row.gap }}</td>
-              <td>{{ row.follow_up }}</td>
-            </tr>
-          {% empty %}
-            <tr><td colspan="5">No missed requirements need follow-up for this month.</td></tr>
-          {% endfor %}
+          {% for row in follow_up_rows %}<tr><td>{{ row.site.client.client_name }} — {{ row.site.site_name }}</td><td>{{ row.occurred_at }}</td><td>{{ row.requirement }}</td><td>{{ row.gap }}</td><td>{{ row.follow_up }}</td></tr>
+          {% empty %}<tr><td colspan="5" class="report-empty">No missed requirements need follow-up for this month.</td></tr>{% endfor %}
         </tbody>
-      </table>
-    </div>
+      </table></div>
+    </section>
+    {% endif %}
+
+    {% if show_invoices %}
+    <section class="report-section">
+      <h2>Invoices and outstanding balances</h2>
+      <p class="report-total">Outstanding balance: <strong>UGX {{ total_outstanding|thousands }}</strong></p>
+      <div class="report-table-wrap"><table class="report-table">
+        <thead><tr><th>Invoice</th><th>Contract</th><th>Invoice date</th><th>Due date</th><th>Total</th><th>Paid</th><th>Outstanding</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for row in invoice_rows %}<tr><td>{{ row.invoice.invoice_number|default:row.invoice.pk }}</td><td>{{ row.invoice.contract.contract_number|default:row.invoice.contract.pk }}</td><td>{{ row.invoice.invoice_date }}</td><td>{{ row.invoice.due_date }}</td><td>UGX {{ row.invoice.total_amount|thousands }}</td><td>UGX {{ row.paid|thousands }}</td><td>UGX {{ row.balance|thousands }}</td><td>{{ row.invoice.get_status_display }}</td></tr>
+          {% empty %}<tr><td colspan="8" class="report-empty">No invoices have been issued for this contract.</td></tr>{% endfor %}
+        </tbody>
+      </table></div>
+    </section>
+
+    <section class="report-section">
+      <h2>Payment receipts</h2>
+      <div class="report-table-wrap"><table class="report-table">
+        <thead><tr><th>Receipt</th><th>Invoice</th><th>Payment date</th><th>Method</th><th>Reference</th><th>Amount</th><th></th></tr></thead>
+        <tbody>
+          {% for payment in receipts %}<tr><td>RCT-{{ payment.pk|stringformat:"06d" }}</td><td>{{ payment.invoice.invoice_number|default:payment.invoice.pk }}</td><td>{{ payment.payment_date }}</td><td>{{ payment.get_payment_method_display }}</td><td>{{ payment.transaction_ref|default:"-" }}</td><td>UGX {{ payment.amount|thousands }}</td><td><a href="{% url 'webroaster:client_payment_receipt' payment.pk %}">View receipt</a></td></tr>
+          {% empty %}<tr><td colspan="7" class="report-empty">No payment receipts have been recorded for this contract.</td></tr>{% endfor %}
+        </tbody>
+      </table></div>
+    </section>
+    {% endif %}
   </article>
 </section>
 {% endblock %}

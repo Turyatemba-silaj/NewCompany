@@ -17,7 +17,7 @@
         </a>
         {% endif %}
         {% if menu.workflow %}
-        <a class="nav-link{% if request.resolver_match.namespace == 'banking' and route == 'workflow' or request.resolver_match.namespace == 'banking' and route == 'workflow_detail' %} active{% endif %}" href="{% url 'banking:workflow' %}">
+        <a class="nav-link{% if request.resolver_match.namespace == 'banking' and route == 'workflow' or request.resolver_match.namespace == 'banking' and route == 'workflow_detail' or request.resolver_match.namespace == 'banking' and route == 'workflow_reconciliation' %} active{% endif %}" href="{% url 'banking:workflow' %}">
             <i class="bi bi-diagram-3" aria-hidden="true"></i><span>Payroll Run Workflow</span>
         </a>
         {% endif %}

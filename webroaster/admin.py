@@ -1,13 +1,15 @@
-﻿from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 from django.contrib.auth.models import Group
 from django.core.exceptions import PermissionDenied
+from django.http import Http404
 from django.db.models import Count, Q
+from django.shortcuts import redirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils import timezone
-from django.utils.html import format_html_join
+from django.utils.html import format_html, format_html_join
 from zoneinfo import ZoneInfo
 
 try:
@@ -368,10 +370,133 @@ class ContractInline(TabularInline):
 
 @admin.register(Client)
 class ClientAdmin(ModelAdmin):
-    list_display = ('client_id', 'client_name', 'contact_person', 'phone_number')
+    list_display = (
+        'client_id',
+        'client_name',
+        'contact_person',
+        'email',
+        'phone_number',
+        'portal_credentials_link',
+    )
     list_filter = ('created_at',)
     search_fields = ('client_name', 'contact_person', 'email')
     inlines = [SiteInline, ContractInline]
+    actions = ("invite_client_portal_contact",)
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                "<int:object_id>/portal-credentials/",
+                self.admin_site.admin_view(self.portal_credentials_view),
+                name=f"{self.opts.app_label}_{self.opts.model_name}_portal_credentials",
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if not request.user.has_perm("webroaster.change_client"):
+            actions.pop("invite_client_portal_contact", None)
+        return actions
+
+    @admin.display(description="Portal access")
+    def portal_credentials_link(self, client):
+        url = reverse(
+            f"admin:{self.opts.app_label}_{self.opts.model_name}_portal_credentials",
+            args=(client.pk,),
+        )
+        return format_html('<a href="{}">Set credentials</a>', url)
+
+    def portal_credentials_view(self, request, object_id):
+        from .accounts import password_profile_for, provision_client_portal_account
+        from .forms_client_portal import ClientPortalCredentialsForm
+
+        client = self.get_object(request, object_id)
+        if client is None:
+            raise Http404
+        if not self.has_change_permission(request, client):
+            raise PermissionDenied
+
+        form = ClientPortalCredentialsForm(request.POST or None)
+        if not (client.email or "").strip():
+            form.add_error(None, "Add a contact email to this client before creating portal credentials.")
+
+        if request.method == "POST" and form.is_valid():
+            user, error = provision_client_portal_account(client)
+            error_messages = {
+                "duplicate_accounts": "More than one client portal account uses this email; resolve the duplicates first.",
+                "account_changed": "The portal account changed during setup. Reload and retry.",
+            }
+            if error:
+                form.add_error(None, error_messages[error])
+            else:
+                user.set_password(form.cleaned_data["temporary_password"])
+                user.save(update_fields=["password"])
+                password_profile_for(user).mark_changed(admin_reset=True, force_change=True)
+                messages.success(
+                    request,
+                    f"Client login ready for {client.contact_person} ({user.email}). "
+                    f"Login ID: {user.username}. Temporary password: "
+                    f"{form.cleaned_data['temporary_password']}. Share it privately; "
+                    "the client must change it at first login.",
+                )
+                return redirect(
+                    reverse(
+                        f"admin:{self.opts.app_label}_{self.opts.model_name}_change",
+                        args=(client.pk,),
+                    )
+                )
+
+        context = {
+            **self.admin_site.each_context(request),
+            "opts": self.opts,
+            "original": client,
+            "title": f"Set client portal credentials: {client.client_name}",
+            "form": form,
+        }
+        return TemplateResponse(
+            request,
+            "admin/webroaster/client/portal_credentials.html",
+            context,
+        )
+
+    @admin.action(description="Invite client contact to the self-service portal")
+    def invite_client_portal_contact(self, request, queryset):
+        from django.contrib import messages
+
+        from .accounts import (
+            AccountEmailDeliveryError,
+            provision_client_portal_account,
+            send_account_password_link,
+        )
+
+        for client in queryset.order_by("client_id"):
+            email = (client.email or "").strip()
+            if not email:
+                messages.error(request, f"{client.client_name}: add a contact email before sending a portal invitation.")
+                continue
+
+            user, error = provision_client_portal_account(client)
+            if error:
+                error_messages = {
+                    "duplicate_accounts": "more than one client portal account uses this email; resolve the duplicates first.",
+                    "account_changed": "the portal account changed during setup. Reload and retry.",
+                }
+                messages.error(request, f"{client.client_name}: {error_messages[error]}")
+                continue
+
+            try:
+                send_account_password_link(request, user, invitation=True)
+            except AccountEmailDeliveryError:
+                messages.error(
+                    request,
+                    f"Portal access was prepared for {client.contact_person} ({email}), but the invitation email could not be sent. Check email configuration and retry.",
+                )
+            else:
+                messages.success(
+                    request,
+                    f"Portal invitation sent to {client.contact_person} ({email}).",
+                )
 
 
 class ContractDeliverableInline(TabularInline):
@@ -906,10 +1031,24 @@ class PhaseModelAdmin(ModelAdmin):
     list_per_page = 50
 
 
+@admin.register(ClientUserAccess)
+class ClientUserAccessAdmin(ModelAdmin):
+    list_display = (
+        "user",
+        "client",
+        "contract",
+        "is_active",
+        "can_view_all_contracts",
+        "can_view_service_reports",
+        "can_view_invoices",
+    )
+    list_filter = ("is_active", "can_view_service_reports", "can_view_invoices")
+    search_fields = ("user__username", "client__client_name", "contract__contract_number")
+
+
 for model in (
     WorkflowAction,
     Notification,
-    ClientUserAccess,
     SitePost,
     SiteRiskAssessment,
     PatrolRoute,

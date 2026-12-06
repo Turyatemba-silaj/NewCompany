@@ -90,6 +90,8 @@ class PayrollRunLine(models.Model):
     gross = models.DecimalField(max_digits=14, decimal_places=2)
     deductions = models.DecimalField(max_digits=14, decimal_places=2)
     net = models.DecimalField(max_digits=14, decimal_places=2)
+    payable_shifts = models.PositiveIntegerField(null=True, blank=True)
+    rate = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
 
     class Meta:
         constraints = [

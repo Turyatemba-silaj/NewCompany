@@ -755,7 +755,7 @@ class Invoice(models.Model):
     
     INVOICE_STATUS_CHOICES = [
         ('draft', 'Draft'),
-        ('sent', 'Sent'),
+        ('sent', 'Issued'),
         ('paid', 'Paid'),
         ('overdue', 'Overdue'),
         ('cancelled', 'Cancelled'),
@@ -1133,7 +1133,7 @@ class Payment(models.Model):
     ]
     payment_method = models.CharField(max_length=50, choices=PAYMENT_METHOD_CHOICES)
     transaction_ref = models.CharField(max_length=100, blank=True, null=True)
-    remarks = models.TextField(blank=True, null=True)
+    remarks = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1143,8 +1143,22 @@ class Payment(models.Model):
         payment_record, _created = Paymee.objects.get_or_create(invoice=self.invoice)
         payment_record.save(update_fields=["client", "total_amount", "amount_paid", "due_date", "last_payment_date", "status", "updated_at"])
 
+    def generate_transaction_ref(self):
+        invoice_number = self.invoice.invoice_number or self.invoice.generate_invoice_number()
+        return f"PAY-{invoice_number}-{self.payment_id:06d}"
+
     def save(self, *args, **kwargs):
+        should_generate_ref = not self.transaction_ref
+        if self.pk:
+            if should_generate_ref:
+                self.transaction_ref = self.generate_transaction_ref()
+                update_fields = kwargs.get("update_fields")
+                if update_fields is not None:
+                    kwargs["update_fields"] = {*update_fields, "transaction_ref", "updated_at"}
         super().save(*args, **kwargs)
+        if should_generate_ref and not self.transaction_ref:
+            self.transaction_ref = self.generate_transaction_ref()
+            super().save(update_fields=["transaction_ref", "updated_at"])
         self.refresh_payment_record()
 
     def delete(self, *args, **kwargs):

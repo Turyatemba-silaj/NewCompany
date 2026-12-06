@@ -13,12 +13,13 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
 from .access import can_access_model, require_model_access, require_view_access
+from .client_notifications import notify_expiring_contracts
 from .forms_operations import DutyRosterExportForm, DutyRosterUploadForm, IncidentGuardsOnDutyMixin, IncidentManagementForm, SupervisorDutyChecklistForm
 from .models import (
     Asset,
@@ -1473,16 +1474,77 @@ def supervisor_checklist(request):
 
 @login_required(login_url="webroaster:client_portal_login")
 def client_service_report(request):
-    client_ids = list(
+    if request.user.is_staff or request.user.is_superuser:
+        raise PermissionDenied("Sign in with a separate client portal account.")
+
+    access_rows = list(
         ClientUserAccess.objects.filter(
             user=request.user,
             is_active=True,
-            can_view_service_reports=True,
         )
-        .values_list("client_id", flat=True)
+        .filter(
+            Q(contract__isnull=True, can_view_all_contracts=True)
+            | Q(contract__client_id=F("client_id"))
+        )
+        .filter(Q(can_view_service_reports=True) | Q(can_view_invoices=True))
+        .values_list(
+            "client_id", "contract_id", "can_view_all_contracts",
+            "can_view_service_reports", "can_view_invoices",
+        )
     )
-    if not client_ids:
-        raise PermissionDenied("Your account is not authorized to view client service reports.")
+    if not access_rows:
+        raise PermissionDenied("Your account is not authorized to view this client portal.")
+
+    service_access = [
+        (client_id, contract_id)
+        for client_id, contract_id, _all_contracts, can_view_service, _can_view_invoices in access_rows
+        if can_view_service
+    ]
+    invoice_access = [
+        (client_id, contract_id)
+        for client_id, contract_id, _all_contracts, _can_view_service, can_view_invoices in access_rows
+        if can_view_invoices
+    ]
+    show_service_reports = bool(service_access)
+    show_invoices = bool(invoice_access)
+    site_access_filter = Q(pk__in=[])
+    for client_id, contract_id in service_access:
+        if contract_id is None:
+            site_access_filter |= Q(client_id=client_id)
+        else:
+            site_access_filter |= Q(client_id=client_id, contract_id=contract_id)
+    authorized_sites = Site.objects.filter(site_access_filter).select_related("client").order_by(
+        "client__client_name", "site_name"
+    )
+
+    invoice_access_filter = Q(pk__in=[])
+    for client_id, contract_id in invoice_access:
+        if contract_id is None:
+            invoice_access_filter |= Q(client_id=client_id)
+        else:
+            invoice_access_filter |= Q(client_id=client_id, contract_id=contract_id)
+    invoices = list(
+        Invoice.objects.filter(invoice_access_filter, status__in=("sent", "paid", "overdue"))
+        .select_related("client", "contract")
+        .prefetch_related("payments")
+        .order_by("-invoice_date", "-invoice_id")
+    )
+    invoice_rows = []
+    total_invoiced = Decimal("0.00")
+    total_paid = Decimal("0.00")
+    total_outstanding = Decimal("0.00")
+    for invoice in invoices:
+        paid = sum((payment.amount for payment in invoice.payments.all()), Decimal("0.00"))
+        balance = max(invoice.total_amount - paid, Decimal("0.00"))
+        invoice_rows.append({"invoice": invoice, "paid": paid, "balance": balance})
+        total_invoiced += invoice.total_amount
+        total_paid += paid
+        total_outstanding += balance
+    receipts = (
+        Payment.objects.filter(invoice_id__in=[invoice.pk for invoice in invoices])
+        .select_related("invoice", "invoice__client", "invoice__contract")
+        .order_by("-payment_date", "-payment_id")
+    )
 
     today = timezone.localdate()
     period_value = request.GET.get("reporting_period", "").strip()
@@ -1499,9 +1561,7 @@ def client_service_report(request):
     period_end = next_month - timedelta(days=1)
     now = timezone.now()
 
-    sites = Site.objects.filter(client_id__in=client_ids).select_related("client").order_by(
-        "client__client_name", "site_name"
-    )
+    sites = authorized_sites
     selected_site_id = request.GET.get("site", "").strip()
     if selected_site_id:
         try:
@@ -1683,7 +1743,42 @@ def client_service_report(request):
 
     site_rows = list(site_rows.values())
     follow_up_rows.sort(key=lambda item: (item["occurred_at"], item["site"].site_name))
-    if request.GET.get("export") == "csv":
+    report_totals = {
+        "sites": len(site_rows),
+        "required_patrols": sum(row["required_patrols"] for row in site_rows),
+        "completed_patrols": sum(row["completed_patrols"] for row in site_rows),
+        "required_supervisor_visits": sum(row["required_supervisor_visits"] for row in site_rows),
+        "completed_supervisor_visits": sum(row["completed_supervisor_visits"] for row in site_rows),
+        "open_follow_ups": len(follow_up_rows),
+    }
+    report_context = {
+        "title": "Client Account Portal",
+        "show_service_reports": show_service_reports,
+        "show_invoices": show_invoices,
+        "reporting_period": period_start.strftime("%Y-%m"),
+        "period_start": period_start,
+        "period_errors": period_errors,
+        "sites": authorized_sites,
+        "selected_site_id": selected_site_id,
+        "site_rows": site_rows,
+        "follow_up_rows": follow_up_rows,
+        "checkpoint_visit_rows": checkpoint_visit_rows,
+        "supervisor_visit_rows": supervisor_visit_rows,
+        "invoice_rows": invoice_rows,
+        "receipts": receipts,
+        "total_invoiced": total_invoiced,
+        "total_paid": total_paid,
+        "total_outstanding": total_outstanding,
+        "report_totals": report_totals,
+        "client_accounts": Client.objects.filter(
+            pk__in={access[0] for access in access_rows},
+        ).order_by("client_name"),
+    }
+
+    export_format = request.GET.get("export")
+    if export_format == "csv":
+        if not show_service_reports:
+            raise PermissionDenied("Your account is not authorized to export service reports.")
         response = HttpResponse(content_type="text/csv; charset=utf-8")
         response["Content-Disposition"] = (
             f'attachment; filename="client-service-report-{period_start:%Y-%m}.csv"'
@@ -1737,19 +1832,70 @@ def client_service_report(request):
             ])
         return response
 
-    return render(request, "webroaster/client_service_report.html", {
-        "title": "Monthly Service Report",
-        "reporting_period": period_start.strftime("%Y-%m"),
-        "period_errors": period_errors,
-        "sites": Site.objects.filter(client_id__in=client_ids).select_related("client").order_by(
-            "client__client_name", "site_name"
-        ),
-        "selected_site_id": selected_site_id,
-        "site_rows": site_rows,
-        "follow_up_rows": follow_up_rows,
-        "checkpoint_visit_rows": checkpoint_visit_rows,
-        "supervisor_visit_rows": supervisor_visit_rows,
-    })
+    if export_format in {"xlsx", "pdf"}:
+        if not (show_service_reports or show_invoices):
+            raise PermissionDenied("Your account is not authorized to export client reports.")
+        from .client_reports import client_service_excel_response, client_service_pdf_response
+
+        if export_format == "xlsx":
+            return client_service_excel_response(report_context)
+        return client_service_pdf_response(report_context)
+
+    return render(request, "webroaster/client_service_report.html", report_context)
+
+
+@login_required(login_url="webroaster:client_portal_login")
+def client_payment_receipt(request, pk):
+    if request.user.is_staff or request.user.is_superuser:
+        raise PermissionDenied("Sign in with a separate client portal account.")
+
+    allowed_contracts = list(
+        ClientUserAccess.objects.filter(
+            user=request.user,
+            is_active=True,
+            can_view_invoices=True,
+        ).filter(
+            Q(contract__isnull=True, can_view_all_contracts=True)
+            | Q(contract__client_id=F("client_id")),
+        ).values_list("client_id", "contract_id")
+    )
+    if not allowed_contracts:
+        raise PermissionDenied("Your account is not authorized to view client receipts.")
+
+    receipt_scope = Q(pk__in=[])
+    for client_id, contract_id in allowed_contracts:
+        if contract_id is None:
+            receipt_scope |= Q(invoice__client_id=client_id)
+        else:
+            receipt_scope |= Q(invoice__client_id=client_id, invoice__contract_id=contract_id)
+    payment = get_object_or_404(
+        Payment.objects.filter(
+            receipt_scope,
+            invoice__status__in=("sent", "paid", "overdue"),
+        ).select_related("invoice", "invoice__client", "invoice__contract"),
+        pk=pk,
+    )
+    prior_payments = Payment.objects.filter(invoice=payment.invoice).filter(
+        Q(payment_date__lt=payment.payment_date)
+        | Q(payment_date=payment.payment_date, payment_id__lt=payment.payment_id)
+    )
+    prior_paid = sum((item.amount for item in prior_payments), Decimal("0.00"))
+    total_paid_to_date = prior_paid + payment.amount
+    payment_record = Paymee.objects.filter(invoice=payment.invoice).first()
+    context = {
+        "company_name": getattr(settings, "COMPANY_NAME", "NewCompany"),
+        "payment": payment,
+        "invoice": payment.invoice,
+        "client": payment.invoice.client,
+        "contract": payment.invoice.contract,
+        "currency": payment_record.currency if payment_record else "UGX",
+        "receipt_number": f"RCT-{payment.payment_id:06d}",
+        "prior_paid": prior_paid,
+        "balance_before": max(payment.invoice.total_amount - prior_paid, Decimal("0.00")),
+        "total_paid_to_date": total_paid_to_date,
+        "balance_after": max(payment.invoice.total_amount - total_paid_to_date, Decimal("0.00")),
+    }
+    return render(request, "webroaster/client_payment_receipt.html", context)
 
 
 def asset_store_report(request):
@@ -1921,6 +2067,10 @@ def asset_assignment_report(request):
 def contract_management_report(request):
     require_view_access(request, "contract_report")
     today = timezone.localdate()
+    notification_failures = notify_expiring_contracts(request, today)
+    for failure in notification_failures:
+        messages.warning(request, failure)
+    expiry_cutoff = today + timedelta(days=Contract.EXPIRY_NOTICE_DAYS)
     reporting_period = request.GET.get("reporting_period", "").strip()
     try:
         if reporting_period:
@@ -1943,7 +2093,21 @@ def contract_management_report(request):
     contracts = Contract.objects.select_related("client", "responsible_officer").prefetch_related("sites", "invoices", "expenses")
     if client_id:
         contracts = contracts.filter(client_id=client_id)
-    if status_filter:
+    if status_filter == "active":
+        contracts = contracts.filter(
+            contract_start_date__lte=today,
+            contract_end_date__gt=expiry_cutoff,
+        ).exclude(contract_status="terminated")
+    elif status_filter == "pending":
+        contracts = contracts.filter(contract_start_date__gt=today).exclude(contract_status="terminated")
+    elif status_filter == "expired":
+        contracts = contracts.filter(contract_end_date__lt=today).exclude(contract_status="terminated")
+    elif status_filter == "expiring":
+        contracts = contracts.filter(
+            contract_start_date__lte=today,
+            contract_end_date__range=(today, expiry_cutoff),
+        ).exclude(contract_status="terminated")
+    elif status_filter == "terminated":
         contracts = contracts.filter(contract_status=status_filter)
     if site_id:
         contracts = contracts.filter(sites__pk=site_id)
@@ -1986,7 +2150,7 @@ def contract_management_report(request):
             status = "Expired"
         elif contract.contract_start_date > today:
             status = "Pending"
-        elif days_remaining <= 30:
+        elif days_remaining <= Contract.EXPIRY_NOTICE_DAYS:
             status = "Expiring in 30 days"
         elif days_remaining <= 60:
             status = "Expiring in 60 days"
@@ -2141,6 +2305,11 @@ def contract_management_report(request):
         "sites": Site.objects.select_related("client").all().order_by("client__client_name", "site_name"),
         "selected_contract": selected_contract,
         "today": today,
+        "expiry_summary": {
+            "expired": sum(row["status"] == "Expired" for row in rows),
+            "expiring": sum(row["status"] == "Expiring in 30 days" for row in rows),
+            "active": sum(row["status"] == "Active" for row in rows),
+        },
     }
     return render_page(request, "webroaster/contract_management_report.html", context, "contracts")
 

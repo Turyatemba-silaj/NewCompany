@@ -22,6 +22,7 @@ from .models import (
     ProcurementRequisition,
     PurchaseOrder,
     Salary,
+    Site,
     Supplier,
     SupplierInvoice,
     SupplierPayment,
@@ -214,6 +215,15 @@ InvoiceBillableItemFormSet = inlineformset_factory(
 )
 
 
+class ContractSiteSelect(forms.SelectMultiple):
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(name, value, label, selected, index, subindex, attrs)
+        site = getattr(value, "instance", None)
+        if site and site.contract_id:
+            option.setdefault("attrs", {})["data-contract-id"] = str(site.contract_id)
+        return option
+
+
 class InvoiceBillableItemPriceForm(StyledModelForm):
     class Meta:
         model = InvoiceBillableItemPrice
@@ -227,16 +237,21 @@ class InvoiceForm(DateRangeValidationMixin, StyledModelForm):
     class Meta:
         model = Invoice
         fields = ["contract", "sites", "billable_products", "invoice_date", "due_date", "billing_start_date", "billing_end_date", "amendment_amount", "amendment_reason", "tax_rate", "status"]
-        widgets = {"invoice_date": DATE_WIDGET, "due_date": DATE_WIDGET, "billing_start_date": DATE_WIDGET, "billing_end_date": DATE_WIDGET, "sites": forms.SelectMultiple(attrs={"size": 8}), "billable_products": forms.SelectMultiple(attrs={"size": 8})}
+        widgets = {"invoice_date": DATE_WIDGET, "due_date": DATE_WIDGET, "billing_start_date": DATE_WIDGET, "billing_end_date": DATE_WIDGET, "sites": ContractSiteSelect(attrs={"size": 8}), "billable_products": forms.SelectMultiple(attrs={"size": 8})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if "tax_rate" in self.fields:
             self.fields["tax_rate"].required = False
         contract = self.contract_from_data_or_instance()
+        if "sites" in self.fields:
+            self.fields["sites"].help_text = "Choose a contract to display only its sites."
+            self.fields["sites"].queryset = (
+                contract.sites.all().order_by("site_name")
+                if contract
+                else Site.objects.select_related("contract").order_by("site_name")
+            )
         if contract:
-            if "sites" in self.fields:
-                self.fields["sites"].queryset = contract.sites.all().order_by("site_name")
             if "billable_products" in self.fields:
                 self.fields["billable_products"].queryset = contract.deliverables.all().order_by("item_name")
 
@@ -276,7 +291,14 @@ class PaymentForm(StyledModelForm):
     class Meta:
         model = Payment
         fields = "__all__"
-        widgets = {"payment_date": DATE_WIDGET}
+        widgets = {
+            "payment_date": DATE_WIDGET,
+            "remarks": forms.Textarea(attrs={"rows": 3}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["transaction_ref"].help_text = "Leave blank to generate a reference from the invoice."
 
 
 class PurchaseOrderForm(StyledModelForm):

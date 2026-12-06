@@ -1,0 +1,39 @@
+{% extends "webroaster/public_base.html" %}
+{% load format_values %}
+
+{% block title %}Receipt {{ receipt_number }}{% endblock %}
+
+{% block content %}
+<section class="section">
+  <article class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div>
+        <h1>Payment receipt</h1>
+        <p>{{ company_name }} — Receipt {{ receipt_number }}</p>
+      </div>
+      <div>
+        <a class="btn" href="{% url 'webroaster:client_service_report' %}">Back to account</a>
+        <button class="btn primary" type="button" onclick="window.print()">Print receipt</button>
+      </div>
+    </div>
+
+    <div style="overflow-x:auto">
+      <table>
+        <tbody>
+          <tr><th>Client</th><td>{{ client.client_name }}</td></tr>
+          <tr><th>Contract</th><td>{{ contract.contract_number|default:contract.pk }}</td></tr>
+          <tr><th>Invoice</th><td>{{ invoice.invoice_number|default:invoice.pk }}</td></tr>
+          <tr><th>Payment date</th><td>{{ payment.payment_date }}</td></tr>
+          <tr><th>Payment method</th><td>{{ payment.get_payment_method_display }}</td></tr>
+          <tr><th>Transaction reference</th><td>{{ payment.transaction_ref|default:"-" }}</td></tr>
+          <tr><th>Amount received</th><td>{{ currency }} {{ payment.amount|thousands }}</td></tr>
+          <tr><th>Invoice total</th><td>{{ currency }} {{ invoice.total_amount|thousands }}</td></tr>
+          <tr><th>Balance before payment</th><td>{{ currency }} {{ balance_before|thousands }}</td></tr>
+          <tr><th>Total paid to date</th><td>{{ currency }} {{ total_paid_to_date|thousands }}</td></tr>
+          <tr><th>Balance after payment</th><td>{{ currency }} {{ balance_after|thousands }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+{% endblock %}

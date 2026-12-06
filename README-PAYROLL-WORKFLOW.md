@@ -26,7 +26,7 @@ Requires the Banking Daily Reconciliation and Payroll Banking Integration update
 
 1. **Finance Officer** selects the pay period and salary records, runs the calculation, reviews the per-employee figures and submits the run.
 2. **Finance Manager** filters for runs awaiting verification and verifies them or returns them with a reason.
-3. **Head of Finance** approves verified runs or returns them with a reason. Returned runs go back to Finance Officer for recalculation and resubmission.
+3. **Head of Finance** opens the run's payroll reconciliation page before approval. It compares calculated payable shifts and rates with current attendance and shows scheduled and actual guards, site, date, and exceptions; attendance records can be expanded from each employee total. Approve verified runs there or return them with a reason. Changed attendance or rates since calculation are flagged for review. Returned runs go back to Finance Officer for recalculation and resubmission.
 4. **Cashier** filters for runs awaiting bank payment. After paying through the bank, the Cashier records the actual date, account, bank reference and whether the bank shows one batch debit or separate employee debits. The action marks the ERP run paid and registers the Banking payment from the approved calculation in the same database transaction.
 5. **Finance Officer or Head of Finance** imports the bank statement and matches the debit through **Find Match**. The registered payroll payment shows the match progress.
 

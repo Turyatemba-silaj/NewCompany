@@ -112,6 +112,39 @@
             <article class="dashboard-panel">
                 <div class="panel-head">
                     <div>
+                        <span>Contracts</span>
+                        <h2>Expiry Alerts</h2>
+                    </div>
+                </div>
+                <p><strong>{{ expiring_contract_count }}</strong> expiring within 30 days &middot; <strong>{{ expired_contract_count }}</strong> expired</p>
+                <div class="activity-feed">
+                    {% for row in expiring_contract_rows %}
+                        <a href="{% url 'webroaster:contract_management_report' %}?section=expiry&contract={{ row.contract.pk }}">
+                            <span>!</span>
+                            <div>
+                                <strong>{{ row.contract.contract_number }} - {{ row.contract.client.client_name }}</strong>
+                                <small>Expires {{ row.contract.contract_end_date }} · {{ row.days_remaining }} days remaining</small>
+                            </div>
+                        </a>
+                    {% empty %}
+                        <p class="muted">No contracts expire within 30 days.</p>
+                    {% endfor %}
+                    {% for row in expired_contract_rows %}
+                        <a href="{% url 'webroaster:contract_management_report' %}?section=expiry&contract={{ row.contract.pk }}">
+                            <span>&times;</span>
+                            <div>
+                                <strong>{{ row.contract.contract_number }} - {{ row.contract.client.client_name }}</strong>
+                                <small>Expired {{ row.days_expired }} days ago</small>
+                            </div>
+                        </a>
+                    {% endfor %}
+                </div>
+                <a class="btn" href="{% url 'webroaster:contract_management_report' %}?section=expiry">Review contract expiries</a>
+            </article>
+
+            <article class="dashboard-panel">
+                <div class="panel-head">
+                    <div>
                         <span>Risk</span>
                         <h2>Incident Severity</h2>
                     </div>

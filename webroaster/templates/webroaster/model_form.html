@@ -516,6 +516,7 @@
                     .numeric { text-align: right; white-space: nowrap; }
                     @media (min-width: 1080px) { .invoice-entry-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } } @media (max-width: 780px) { .invoice-entry-grid { grid-template-columns: 1fr; } .invoice-sites-panel { grid-column: 1; } .invoice-sites-panel ul { columns: 1; } }
                 </style>
+                {% if invoice_issue_notice %}<p class="notice">{{ invoice_issue_notice }}</p>{% endif %}
                 <div class="invoice-entry-grid">
                     {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
                     {% for field in form.visible_fields %}
@@ -523,6 +524,7 @@
                             <div class="invoice-entry-field invoice-sites-panel" data-field="{{ field.name }}">
                                 {{ field.label_tag }}
                                 {{ field }}
+                                {% if field.help_text %}<small class="helptext">{{ field.help_text }}</small>{% endif %}
                                 {{ field.errors }}
                             </div>
                         {% else %}
@@ -534,6 +536,37 @@
                         {% endif %}
                     {% endfor %}
                 </div>
+                <script>
+                    (function () {
+                        const contractField = document.getElementById("id_contract");
+                        const sitesField = document.getElementById("id_sites");
+                        const sitesHelp = document.querySelector('[data-field="sites"] .helptext');
+                        if (!contractField || !sitesField) return;
+
+                        function filterSites() {
+                            const contractId = contractField.value;
+                            let availableCount = 0;
+                            Array.from(sitesField.options).forEach(function (option) {
+                                const matches = Boolean(contractId) && option.dataset.contractId === contractId;
+                                option.hidden = !matches;
+                                option.disabled = !matches;
+                                if (!matches && option.selected) option.selected = false;
+                                if (matches) availableCount += 1;
+                            });
+                            sitesField.disabled = !contractId;
+                            if (sitesHelp) {
+                                sitesHelp.textContent = !contractId
+                                    ? "Choose a contract to display only its sites."
+                                    : availableCount
+                                        ? "Select one or more sites under this contract."
+                                        : "No sites are linked to this contract.";
+                            }
+                        }
+
+                        contractField.addEventListener("change", filterSites);
+                        filterSites();
+                    })();
+                </script>
             {% else %}
                 <div class="compact-form-grid">
                     {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}

@@ -1,4 +1,5 @@
 import calendar
+import copy
 from decimal import Decimal
 
 from django import forms
@@ -7,11 +8,12 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 from django.utils import timezone
 
-from webroaster.models import PayrollPeriod, PayrollRun, Salary
+from webroaster.models import Attendance, PayrollPeriod, PayrollRun, Salary
 
 from .forms import PayrollForm
 from .models import PayrollPayment, PayrollPaymentLine, PayrollRunLine, PayrollWorkflow, SalaryForPeriod
@@ -87,7 +89,15 @@ def calculate(workflow, salaries):
         net = gross - deductions
         if net < 0 or gross < 0 or deductions < 0:
             raise ValidationError(f"{employee.employee_number}: review the salary and deductions before calculating.")
-        lines.append(PayrollRunLine(workflow=workflow, salary_id=salary.pk, gross=gross, deductions=deductions, net=net))
+        lines.append(PayrollRunLine(
+            workflow=workflow,
+            salary_id=salary.pk,
+            gross=gross,
+            deductions=deductions,
+            net=net,
+            payable_shifts=salary.run_shifts,
+            rate=salary.daily_rate,
+        ))
     run.total_gross = sum(line.gross for line in lines)
     run.total_deductions = sum(line.deductions for line in lines)
     run.total_net = sum(line.net for line in lines)
@@ -168,11 +178,127 @@ def detail(request, pk):
         if workflow.stage == stage and allowed(request.user, role)
     ]
     return render(request, "banking/payroll_workflow_detail.html", {
-        "workflow": workflow, "run": workflow.run, "actions": actions,
+        "workflow": workflow, "run": workflow.run,
+        "actions": [name for name in actions if name != "approve"],
         "lines": workflow.lines.select_related("salary__employee").order_by("salary__employee__employee_number"),
         "history": workflow.events.order_by("-created", "-pk"),
         "payment_form": BankPaymentForm() if "pay" in actions else None,
         "can_bank": allowed(request.user, "Finance Officer", "Head of Finance"),
+    })
+
+
+@login_required
+def reconciliation(request, pk):
+    check(request.user, *WORKFLOW_ROLES)
+    workflow = get_object_or_404(
+        PayrollWorkflow.objects.select_related("run__period"),
+        pk=pk,
+    )
+    lines = list(
+        workflow.lines.select_related("salary__employee")
+        .order_by("salary__employee__employee_number")
+    )
+    employee_ids = {line.salary.employee_id for line in lines}
+    attendance_by_employee = {employee_id: [] for employee_id in employee_ids}
+    attendances = Attendance.objects.filter(
+        date__range=(workflow.period_start, workflow.period_end),
+    ).filter(
+        Q(scheduled_guard_id__in=employee_ids) | Q(attended_guard_id__in=employee_ids),
+    ).select_related(
+        "scheduled_guard", "attended_guard", "site", "shift",
+    ).order_by("date", "shift__shift_type", "attendance_id")
+    for attendance in attendances:
+        attendance.currently_payable = attendance.is_payable_shift
+        employee_ids_for_record = {
+            employee_id for employee_id in (
+                attendance.scheduled_guard_id, attendance.attended_guard_id,
+            ) if employee_id in attendance_by_employee
+        }
+        for employee_id in employee_ids_for_record:
+            attendance_by_employee[employee_id].append(attendance)
+
+    for line in lines:
+        employee = line.salary.employee
+        records = [copy.copy(record) for record in attendance_by_employee[employee.pk]]
+        line.attendance_records = records
+        payable_keys = set()
+        for attendance in records:
+            attendance.payable_for_employee = bool(
+                attendance.attended_guard_id == employee.pk
+                and attendance.currently_payable
+            )
+            attendance.exceptions = []
+            if not attendance.present:
+                attendance.exceptions.append("Marked absent")
+            if not attendance.scheduled_guard_id:
+                attendance.exceptions.append("Scheduled guard not recorded")
+            elif not attendance.attended_guard_id:
+                attendance.exceptions.append("Actual guard not recorded")
+            elif (
+                attendance.scheduled_guard_id
+                and attendance.scheduled_guard_id != attendance.attended_guard_id
+            ):
+                attendance.exceptions.append("Actual guard differs from scheduled guard")
+            if attendance.verification_status != "verified":
+                attendance.exceptions.append(
+                    f"Attendance {attendance.get_verification_status_display().lower()}"
+                )
+            if attendance.present and not attendance.currently_payable:
+                attendance.exceptions.append("Attendance is not payable")
+            if attendance.reason:
+                attendance.exceptions.append(attendance.reason)
+            if attendance.remarks:
+                attendance.exceptions.append(attendance.remarks)
+            if attendance.payable_for_employee:
+                payable_keys.add((
+                    attendance.date,
+                    attendance.shift.shift_type if attendance.shift_id else None,
+                ))
+
+        line.current_payable_shifts = len(payable_keys)
+        line.shifts_snapshot_available = line.payable_shifts is not None
+        line.display_payable_shifts = (
+            line.payable_shifts
+            if line.payable_shifts is not None
+            else line.current_payable_shifts
+        )
+        line.current_rate = employee.daily_rate
+        line.rate_snapshot_available = line.rate is not None
+        line.display_rate = line.rate if line.rate is not None else line.current_rate
+        line.exceptions = []
+        attendance_exception_count = sum(bool(record.exceptions) for record in records)
+        if attendance_exception_count:
+            line.exceptions.append(
+                f"{attendance_exception_count} attendance record(s) have exceptions; expand the records"
+            )
+        if employee.role in {"guard", "supervisor"} and not records:
+            line.exceptions.append("No attendance records for this period")
+        if line.payable_shifts is None:
+            line.exceptions.append("Payable-shift snapshot unavailable for this run")
+        if (
+            line.payable_shifts is not None
+            and line.current_payable_shifts != line.payable_shifts
+        ):
+            line.exceptions.append(
+                f"Attendance now shows {line.current_payable_shifts} payable shift(s); "
+                f"payroll was calculated on {line.payable_shifts}"
+            )
+        if line.rate is None:
+            line.exceptions.append("Rate snapshot unavailable for this run")
+        if line.rate is not None and line.current_rate != line.rate:
+            line.exceptions.append(
+                f"Rate changed since calculation (UGX {line.rate} to UGX {line.current_rate})"
+            )
+
+    actions = [
+        name for name, (role, stage, _, _) in TRANSITIONS.items()
+        if workflow.stage == stage and allowed(request.user, role)
+    ]
+    return render(request, "banking/payroll_reconciliation.html", {
+        "workflow": workflow,
+        "run": workflow.run,
+        "lines": lines,
+        "can_approve": "approve" in actions,
     })
 
 
