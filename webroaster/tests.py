@@ -5665,9 +5665,12 @@ class PasswordManagementTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Password Management")
         self.assertContains(response, "Create Client Portal Account")
-        self.assertContains(response, "secure password link")
+        self.assertContains(response, "secure password-setup link")
         self.assertContains(response, "chooses a password")
-        self.assertNotContains(response, "Temporary password")
+        self.assertContains(response, "Set temporary password")
+        self.assertContains(response, "Confirm temporary password")
+        self.assertNotContains(response, 'name="temporary_password"')
+        self.assertNotContains(response, 'name="confirm_temporary_password"')
         self.assertContains(response, "staff-user")
 
     @override_settings(
@@ -5823,6 +5826,89 @@ class PasswordManagementTests(TestCase):
             AuditLog.objects.filter(path="/staff/set-password/[redacted]/").exists()
         )
         self.assertFalse(AuditLog.objects.filter(path__contains=token).exists())
+
+    def test_admin_temporary_password_requires_change_at_first_staff_login(self):
+        self.staff_user.is_active = True
+        self.staff_user.save(update_fields=["is_active"])
+        temporary_password = "Staff-Temporary-Password-2026!"
+        self.client.force_login(self.admin)
+
+        invalid_response = self.client.post(
+            reverse("webroaster:password_management_action", args=[self.staff_user.pk]),
+            {
+                "action": "set_temporary_password",
+                "new_password1": "123",
+                "new_password2": "123",
+            },
+            follow=True,
+        )
+        self.assertContains(invalid_response, "Temporary password was not set")
+        self.staff_user.refresh_from_db()
+        self.assertTrue(self.staff_user.check_password("Old-Password-2026!"))
+
+        response = self.client.post(
+            reverse("webroaster:password_management_action", args=[self.staff_user.pk]),
+            {
+                "action": "set_temporary_password",
+                "new_password1": temporary_password,
+                "new_password2": temporary_password,
+            },
+            follow=True,
+        )
+        self.assertContains(response, "They must change it at first login.")
+        self.staff_user.refresh_from_db()
+        self.assertTrue(self.staff_user.check_password(temporary_password))
+        self.assertTrue(self.staff_user.password_profile.force_password_change)
+        self.assertIsNotNone(self.staff_user.password_profile.last_admin_reset_at)
+
+        self.client.logout()
+        login_response = self.client.post(
+            reverse("webroaster:login"),
+            {"username": self.staff_user.username, "password": temporary_password},
+        )
+        self.assertEqual(login_response.status_code, 302)
+        enforced_response = self.client.get(login_response.url)
+        self.assertRedirects(
+            enforced_response,
+            reverse("webroaster:password_expired"),
+            fetch_redirect_response=False,
+        )
+
+        updated_password = "Staff-Updated-Password-2026!"
+        change_response = self.client.post(
+            reverse("webroaster:password_expired"),
+            {
+                "current_password": temporary_password,
+                "new_password": updated_password,
+                "confirm_password": updated_password,
+            },
+        )
+        self.assertRedirects(change_response, reverse("webroaster:home"), fetch_redirect_response=False)
+        self.staff_user.refresh_from_db()
+        self.assertTrue(self.staff_user.check_password(updated_password))
+        self.assertFalse(self.staff_user.password_profile.force_password_change)
+
+    def test_admin_cannot_set_temporary_password_for_unmanaged_user(self):
+        ordinary_user = get_user_model().objects.create_user(
+            username="ordinary-user",
+            email="ordinary@example.com",
+            password="Original-Password-2026!",
+        )
+        self.client.force_login(self.admin)
+
+        response = self.client.post(
+            reverse("webroaster:password_management_action", args=[ordinary_user.pk]),
+            {
+                "action": "set_temporary_password",
+                "new_password1": "Temporary-Password-2026!",
+                "new_password2": "Temporary-Password-2026!",
+            },
+            follow=True,
+        )
+
+        self.assertContains(response, "no staff or active client-portal access")
+        ordinary_user.refresh_from_db()
+        self.assertTrue(ordinary_user.check_password("Original-Password-2026!"))
 
     @override_settings(
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",

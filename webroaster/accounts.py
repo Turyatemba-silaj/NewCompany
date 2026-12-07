@@ -409,6 +409,37 @@ def password_management_action(request, user_id):
                 )
             else:
                 messages.success(request, f"A password {link_type} link was sent to {managed_user.email}.")
+    elif action == "set_temporary_password":
+        supports_forced_change = managed_user.is_staff or managed_user.client_access.filter(
+            is_active=True,
+        ).exists()
+        if not supports_forced_change:
+            messages.error(
+                request,
+                f"A temporary password cannot be set for {managed_user.username}; the account has no staff or active client-portal access.",
+            )
+        else:
+            form = SetPasswordForm(managed_user, request.POST)
+            if form.is_valid():
+                form.save()
+                password_profile_for(managed_user).mark_changed(
+                    admin_reset=True,
+                    force_change=True,
+                )
+                messages.success(
+                    request,
+                    f"Temporary password set for {managed_user.username}. They must change it at first login.",
+                )
+            else:
+                errors = "; ".join(
+                    str(error)
+                    for field_errors in form.errors.values()
+                    for error in field_errors
+                )
+                messages.error(
+                    request,
+                    f"Temporary password was not set for {managed_user.username}: {errors}",
+                )
     else:
         messages.error(request, "Unknown account management action.")
 
