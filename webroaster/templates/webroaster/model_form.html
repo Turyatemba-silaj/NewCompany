@@ -18,6 +18,12 @@
     <form method="post" enctype="multipart/form-data" novalidate>
         {% csrf_token %}
 
+        {% if model_name == "asset-assignments" %}
+            <div class="asset-stock-notice" role="status">
+                Select an asset to see its available store quantity. The form will reject any issue that exceeds available stock.
+            </div>
+        {% endif %}
+
         {% if selected_approval_requisition %}
             <div class="panel" style="margin: 0 0 10px; padding: 10px; background: #f8fafc;">
                 <strong>{{ selected_approval_requisition.requisition_number }} - {{ selected_approval_requisition.title }}</strong><br>
@@ -48,6 +54,9 @@
                                             {% endif %}
                                             {{ field }}
                                             {{ field.errors }}
+                                            {% if model_name == "asset-assignments" and field.name == "quantity" %}
+                                                <small class="asset-stock-hint" data-stock-hint role="status">Select an asset to see available stock.</small>
+                                            {% endif %}
                                         </td>
                                     {% endfor %}
                                 </tr>
@@ -64,6 +73,9 @@
                                     {% for hidden in entry_formset.empty_form.hidden_fields %}{{ hidden }}{% endfor %}
                                 {% endif %}
                                 {{ field }}
+                                {% if model_name == "asset-assignments" and field.name == "quantity" %}
+                                    <small class="asset-stock-hint" data-stock-hint role="status">Select an asset to see available stock.</small>
+                                {% endif %}
                             </td>
                         {% endfor %}
                     </tr>
@@ -477,6 +489,9 @@
                                         {{ field.label_tag }}
                                         {{ field }}
                                         {{ field.errors }}
+                                        {% if model_name == "asset-assignments" and field.name == "quantity" %}
+                                            <small class="asset-stock-hint" data-stock-hint role="status">Select an asset to see available stock.</small>
+                                        {% endif %}
                                     </div>
                                 {% endif %}
                             {% endfor %}
@@ -1047,10 +1062,19 @@
 
 {% if model_name == "asset-assignments" %}
 {{ asset_assignment_asset_types|json_script:"asset-assignment-types" }}
+{{ asset_assignment_stock|json_script:"asset-assignment-stock" }}
+<style>
+    .asset-stock-notice { margin: 0 0 10px; padding: 9px 10px; border-left: 3px solid #d97706; background: #fffbeb; color: #78350f; }
+    .asset-stock-hint { display: block; margin-top: 3px; color: #475569; font-size: 10px; }
+    .asset-stock-hint.is-low { color: #b45309; font-weight: 700; }
+</style>
 <script>
     (function () {
         const typeMapElement = document.getElementById("asset-assignment-types");
         const assetTypes = typeMapElement ? JSON.parse(typeMapElement.textContent) : {};
+        const stockMapElement = document.getElementById("asset-assignment-stock");
+        const assetStock = stockMapElement ? JSON.parse(stockMapElement.textContent) : {};
+        const stockConsumingStatuses = ["assigned", "lost", "damaged"];
         const assignmentFields = ["guard", "driver", "site", "deployment"];
         const visibleByType = {
             uniform: ["guard"],
@@ -1079,6 +1103,33 @@
             assignmentFields.forEach(function (fieldName) {
                 setFieldVisibility(row, fieldName, visibleTargets.includes(fieldName));
             });
+            syncStockHint(row);
+        }
+
+        function syncStockHint(container) {
+            const assetField = container.querySelector('[name$="asset"]');
+            const quantityField = container.querySelector('[name$="quantity"]');
+            const statusField = container.querySelector('[name$="status"]');
+            const hint = container.querySelector("[data-stock-hint]");
+            if (!assetField || !quantityField || !hint) return;
+
+            const stock = assetStock[assetField.value];
+            const consumesStock = !statusField || stockConsumingStatuses.includes(statusField.value);
+            if (!stock) {
+                quantityField.removeAttribute("max");
+                hint.textContent = "Select an asset to see available stock.";
+                hint.classList.remove("is-low");
+                return;
+            }
+
+            if (consumesStock) quantityField.max = String(stock.available);
+            else quantityField.removeAttribute("max");
+            const isLow = stock.in_store <= {{ low_stock_threshold }};
+            hint.textContent = isLow
+                ? "Low stock: " + stock.name + " has " + stock.in_store + " unit(s) in store."
+                : "Available in store: " + stock.in_store + " unit(s).";
+            hint.textContent += " Maximum for this assignment: " + stock.available + " unit(s).";
+            hint.classList.toggle("is-low", isLow);
         }
 
         function syncSingleForm() {
@@ -1091,6 +1142,7 @@
             assignmentFields.forEach(function (fieldName) {
                 setFieldVisibility(formGrid, fieldName, visibleTargets.includes(fieldName));
             });
+            syncStockHint(formGrid);
         }
 
         function syncHeaders(table) {
@@ -1111,7 +1163,7 @@
         }
 
         document.addEventListener("change", function (event) {
-            if (event.target.matches('[name$="asset"]')) syncAssetAssignments();
+            if (event.target.matches('[name$="asset"], [name$="status"]')) syncAssetAssignments();
         });
         document.addEventListener("click", function (event) {
             if (event.target.id === "add-entry-row") window.setTimeout(syncAssetAssignments, 0);

@@ -59,6 +59,27 @@ def asset_assignment_type_map():
     }
 
 
+def asset_assignment_stock_map(current_assignment=None):
+    assets = Asset.objects.prefetch_related("assignments")
+    stock_map = {}
+    for asset in assets:
+        in_store = asset.stock_balance
+        available = in_store
+        if (
+            current_assignment
+            and current_assignment.asset_id == asset.pk
+            and current_assignment.status
+            in Asset.STOCK_CONSUMING_ASSIGNMENT_STATUSES
+        ):
+            available += current_assignment.quantity
+        stock_map[str(asset.pk)] = {
+            "available": available,
+            "in_store": in_store,
+            "name": asset.asset_name or asset.get_asset_type_display(),
+        }
+    return stock_map
+
+
 def optimized_model_queryset(config, fields=None):
     model = config["model"]
     queryset = model.objects.all()
@@ -841,6 +862,8 @@ def model_create(request, model_name):
     }
     if model_name == "asset-assignments":
         context["asset_assignment_asset_types"] = asset_assignment_type_map()
+        context["asset_assignment_stock"] = asset_assignment_stock_map()
+        context["low_stock_threshold"] = Asset.LOW_STOCK_THRESHOLD
     return render_page(request, "webroaster/model_form.html", context, model_name)
 def model_update(request, model_name, pk):
     config = get_config(model_name)
@@ -986,6 +1009,8 @@ def model_update(request, model_name, pk):
         context["incident_guard_choices_by_site"] = incident_guard_choices_by_site()
     if model_name == "asset-assignments":
         context["asset_assignment_asset_types"] = asset_assignment_type_map()
+        context["asset_assignment_stock"] = asset_assignment_stock_map(obj)
+        context["low_stock_threshold"] = Asset.LOW_STOCK_THRESHOLD
     return render_page(request, "webroaster/model_form.html", context, model_name)
 
 def model_delete(request, model_name, pk):

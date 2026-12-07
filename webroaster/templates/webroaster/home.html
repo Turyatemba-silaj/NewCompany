@@ -109,6 +109,31 @@
                 </div>
             </article>
 
+            {% if can_view_asset_stock %}
+                <article class="dashboard-panel">
+                    <div class="panel-head">
+                        <div>
+                            <span>Inventory</span>
+                            <h2>Low Stock Alerts</h2>
+                        </div>
+                    </div>
+                    <div class="activity-feed">
+                        {% for asset in low_stock_assets %}
+                            <a href="{% url 'webroaster:asset_group_detail' %}?{{ asset.group_query }}">
+                                <span>!</span>
+                                <div>
+                                    <strong>{{ asset.asset_name|default:asset.get_asset_type_display }}</strong>
+                                    <small>{{ asset.get_asset_type_display }} · {{ asset.stock_balance }} unit(s) remaining</small>
+                                </div>
+                            </a>
+                        {% empty %}
+                            <p class="muted">No asset groups are at or below {{ low_stock_threshold }} units.</p>
+                        {% endfor %}
+                    </div>
+                    <a class="btn" href="{% url 'webroaster:list' 'assets' %}">Review asset stock</a>
+                </article>
+            {% endif %}
+
             <article class="dashboard-panel">
                 <div class="panel-head">
                     <div>

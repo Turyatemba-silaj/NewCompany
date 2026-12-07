@@ -344,6 +344,46 @@ class AssetAssignmentStockTests(TestCase):
         self.assertContains(response, "Low stock alert: Radio has 10")
         self.assertEqual(self.asset.stock_balance, 10)
 
+    def test_dashboard_lists_low_stock_asset_groups(self):
+        login_test_staff(self.client, "asset-stock-dashboard")
+
+        response = self.client.get(reverse("webroaster:home"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Low Stock Alerts")
+        self.assertContains(response, "Radio")
+        self.assertEqual(len(response.context["low_stock_assets"]), 1)
+
+    def test_assignment_form_shows_available_stock_for_selected_asset(self):
+        login_test_staff(self.client, "asset-stock-form")
+
+        response = self.client.get(
+            reverse("webroaster:create", args=["asset-assignments"])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Select an asset to see its available store quantity")
+        self.assertEqual(
+            response.context["asset_assignment_stock"][str(self.asset.pk)]["available"],
+            5,
+        )
+
+    def test_edit_form_shows_store_balance_and_replacement_limit(self):
+        assignment = self.create_assignment(2)
+        login_test_staff(self.client, "asset-stock-edit-form")
+
+        response = self.client.get(
+            reverse(
+                "webroaster:update",
+                args=["asset-assignments", assignment.pk],
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        stock = response.context["asset_assignment_stock"][str(self.asset.pk)]
+        self.assertEqual(stock["in_store"], 3)
+        self.assertEqual(stock["available"], 5)
+
 
 class SitePostCapacityTests(TestCase):
     def setUp(self):

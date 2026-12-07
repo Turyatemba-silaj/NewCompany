@@ -694,6 +694,17 @@ def home(request):
     if user_allowed_models(request.user) is not None:
         return redirect_to_first_allowed_module(request.user)
     today = timezone.localdate()
+    can_view_asset_stock = can_access_model(request.user, "assets")
+    low_stock_assets = []
+    if can_view_asset_stock:
+        assets = Asset.objects.prefetch_related("assignments").order_by(
+            "asset_type", "asset_name", "asset_id"
+        )
+        low_stock_assets = [
+            group
+            for group in asset_stock_groups(assets)
+            if group.is_low_stock
+        ]
     expiry_cutoff = today + timedelta(days=Contract.EXPIRY_NOTICE_DAYS)
     notification_failures = notify_expiring_contracts(request, today)
     for failure in notification_failures:
@@ -761,6 +772,16 @@ def home(request):
         {"label": "Advances", "value": pending_advances, "caption": "Awaiting decision", "href": "advances", "tone": "blue"},
         {"label": "Draft Invoices", "value": draft_invoices, "caption": "To finalize", "href": "invoices", "tone": "green"},
     ]
+    if can_view_asset_stock:
+        queue_cards.append(
+            {
+                "label": "Low Stock Assets",
+                "value": len(low_stock_assets),
+                "caption": f"At or below {Asset.LOW_STOCK_THRESHOLD} units",
+                "href": "assets",
+                "tone": "amber",
+            }
+        )
     recent_incidents = Incident.objects.select_related("site").order_by("-date_time", "-incident_id")[:5]
     recent_payments = Payment.objects.select_related("invoice", "invoice__client").order_by("-payment_date", "-payment_id")[:5]
     quick_actions = [
@@ -832,6 +853,9 @@ def home(request):
         "summary_cards": summary_cards,
         "analysis_cards": analysis_cards,
         "queue_cards": queue_cards,
+        "low_stock_assets": low_stock_assets,
+        "can_view_asset_stock": can_view_asset_stock,
+        "low_stock_threshold": Asset.LOW_STOCK_THRESHOLD,
         "quick_actions": quick_actions,
         "recent_incidents": recent_incidents,
         "recent_payments": recent_payments,
