@@ -148,6 +148,8 @@ def password_profile_for(user):
 
 def password_status_for(user):
     profile = password_profile_for(user)
+    if not user.has_usable_password():
+        return "Setup required"
     if profile.force_password_change:
         return "Reset required"
     if profile.is_expired:
@@ -293,7 +295,7 @@ def password_management(request):
             except AccountEmailDeliveryError:
                 messages.error(
                     request,
-                    f"Account {new_user.username} was created, but its invitation could not be emailed. Check SMTP configuration and send a password reset link.",
+                    f"Account {new_user.username} was created, but its invitation could not be emailed. Check SMTP configuration and send a password setup link.",
                 )
             else:
                 messages.success(request, f"Invitation sent to {new_user.email} for {new_user.username}.")
@@ -312,16 +314,25 @@ def password_management(request):
             if error:
                 create_client_account_form.add_error(None, error_messages[error])
             else:
-                user.set_password(create_client_account_form.cleaned_data["temporary_password"])
-                user.save(update_fields=["password"])
-                password_profile_for(user).mark_changed(admin_reset=True, force_change=True)
-                messages.success(
-                    request,
-                    f"Client login ready for {client.contact_person} ({user.email}). "
-                    f"Login ID: {user.username}. Temporary password: "
-                    f"{create_client_account_form.cleaned_data['temporary_password']}. "
-                    "Share it privately; the client must change it at first login.",
-                )
+                setup_required = not user.has_usable_password()
+                link_type = "setup" if setup_required else "reset"
+                try:
+                    send_account_password_link(
+                        request,
+                        user,
+                        invitation=setup_required,
+                    )
+                except AccountEmailDeliveryError:
+                    messages.error(
+                        request,
+                        f"Client login for {client.contact_person} was prepared, but the password {link_type} link could not be emailed. Check SMTP configuration and use the account's password link action to retry.",
+                    )
+                else:
+                    messages.success(
+                        request,
+                        f"A password {link_type} link was sent to {user.email}. "
+                        "The client can sign in with their contact email or login ID after setting a password.",
+                    )
                 return redirect("webroaster:password_management")
 
     role_permission_options = {}
@@ -380,18 +391,24 @@ def password_management_action(request, user_id):
             )
             messages.success(request, f"Blocked {managed_user.username}.")
     elif action == "reset_password":
+        setup_required = not managed_user.has_usable_password()
+        link_type = "setup" if setup_required else "reset"
         if not managed_user.is_active or not managed_user.email:
-            messages.error(request, f"A reset link cannot be sent for inactive account {managed_user.username} or an account without email.")
+            messages.error(request, f"A password {link_type} link cannot be sent for inactive account {managed_user.username} or an account without email.")
         else:
             try:
-                send_account_password_link(request, managed_user)
+                send_account_password_link(
+                    request,
+                    managed_user,
+                    invitation=setup_required,
+                )
             except AccountEmailDeliveryError:
                 messages.error(
                     request,
-                    f"The password reset link for {managed_user.username} could not be emailed. Check SMTP configuration and retry.",
+                    f"The password {link_type} link for {managed_user.username} could not be emailed. Check SMTP configuration and retry.",
                 )
             else:
-                messages.success(request, f"A password reset link was sent to {managed_user.email}.")
+                messages.success(request, f"A password {link_type} link was sent to {managed_user.email}.")
     else:
         messages.error(request, "Unknown account management action.")
 

@@ -5665,9 +5665,16 @@ class PasswordManagementTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Password Management")
         self.assertContains(response, "Create Client Portal Account")
+        self.assertContains(response, "secure password link")
+        self.assertContains(response, "chooses a password")
+        self.assertNotContains(response, "Temporary password")
         self.assertContains(response, "staff-user")
 
-    def test_superuser_can_create_a_separate_client_account_from_client_data(self):
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        EMAIL_HOST="smtp.example.test",
+    )
+    def test_superuser_creates_client_account_with_password_setup_link(self):
         client_record = Client.objects.create(
             client_name="Portal Customer",
             contact_person="Portal Contact",
@@ -5682,15 +5689,12 @@ class PasswordManagementTests(TestCase):
             is_staff=True,
         )
         self.client.force_login(self.admin)
-        temporary_password = "Portal-Temporary-Password-2026!"
 
         response = self.client.post(
             reverse("webroaster:password_management"),
             {
                 "action": "create_client_account",
                 "client": client_record.pk,
-                "temporary_password": temporary_password,
-                "confirm_temporary_password": temporary_password,
             },
             follow=True,
         )
@@ -5703,8 +5707,7 @@ class PasswordManagementTests(TestCase):
         self.assertNotEqual(client_user.pk, staff_user.pk)
         self.assertFalse(client_user.is_staff)
         self.assertFalse(client_user.is_superuser)
-        self.assertTrue(client_user.check_password(temporary_password))
-        self.assertTrue(client_user.password_profile.force_password_change)
+        self.assertFalse(client_user.has_usable_password())
         self.assertTrue(
             ClientUserAccess.objects.filter(
                 user=client_user,
@@ -5716,10 +5719,63 @@ class PasswordManagementTests(TestCase):
             ).exists()
         )
         self.assertFalse(staff_user.client_access.exists())
-        self.assertContains(response, f"Login ID: {client_user.username}")
-        self.assertContains(response, f"Temporary password: {temporary_password}")
+        self.assertContains(response, "password setup link was sent")
+        self.assertNotContains(response, "Temporary password:")
+        self.assertContains(response, "Setup required")
         self.assertContains(response, client_record.client_name)
         self.assertContains(response, "Client portal")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("client portal account has been created", mail.outbox[0].body)
+        link = next(line for line in mail.outbox[0].body.splitlines() if line.startswith("http"))
+        set_password_response = self.client.post(
+            link,
+            {
+                "new_password1": "S3cure-Client-Password-2026!",
+                "new_password2": "S3cure-Client-Password-2026!",
+            },
+        )
+        self.assertRedirects(set_password_response, reverse("webroaster:client_portal_login"))
+        client_user.refresh_from_db()
+        self.assertTrue(client_user.check_password("S3cure-Client-Password-2026!"))
+        self.assertFalse(client_user.password_profile.force_password_change)
+
+    @override_settings(EMAIL_HOST="smtp.example.test")
+    @patch("webroaster.accounts.send_mail", side_effect=ConnectionRefusedError)
+    def test_client_account_remains_unusable_when_setup_email_fails(self, _send_mail):
+        client_record = Client.objects.create(
+            client_name="Mail Failure Client",
+            contact_person="Portal Contact",
+            phone_number="0700000192",
+            email="portal.mail.failure@example.com",
+            address="Kampala",
+        )
+        self.client.force_login(self.admin)
+
+        response = self.client.post(
+            reverse("webroaster:password_management"),
+            {
+                "action": "create_client_account",
+                "client": client_record.pk,
+            },
+            follow=True,
+        )
+
+        self.assertContains(response, "password setup link could not be emailed")
+        self.assertContains(response, "Send password setup link")
+        client_user = get_user_model().objects.get(
+            email=client_record.email,
+            client_access__client=client_record,
+        )
+        self.assertFalse(client_user.has_usable_password())
+        _send_mail.side_effect = None
+        _send_mail.return_value = 1
+        resend_response = self.client.post(
+            reverse("webroaster:password_management_action", args=[client_user.pk]),
+            {"action": "reset_password"},
+            follow=True,
+        )
+        self.assertContains(resend_response, "password setup link was sent")
+        self.assertEqual(_send_mail.call_count, 2)
 
     @override_settings(
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",

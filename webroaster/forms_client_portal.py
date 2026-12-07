@@ -82,7 +82,7 @@ class ClientPortalCredentialsForm(forms.Form):
         return cleaned_data
 
 
-class ClientPortalAccountForm(ClientPortalCredentialsForm):
+class ClientPortalAccountForm(forms.Form):
     client = forms.ModelChoiceField(
         label="Client record",
         queryset=Client.objects.none(),
@@ -94,7 +94,6 @@ class ClientPortalAccountForm(ClientPortalCredentialsForm):
         self.fields["client"].queryset = Client.objects.exclude(
             email__isnull=True,
         ).exclude(email__exact="").order_by("client_name")
-        self.order_fields(["client", "temporary_password", "confirm_temporary_password"])
 
     def clean_client(self):
         client = self.cleaned_data["client"]
