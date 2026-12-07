@@ -9,6 +9,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.contrib import messages
 from django.db import DatabaseError, connection, models, transaction
+from django.db.migrations.executor import MigrationExecutor
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q, Sum
 from django.forms import modelformset_factory
@@ -561,7 +562,37 @@ def system_health(request):
             {"ok": False, "database": "error", "error_type": exc.__class__.__name__},
             status=503,
         )
-    return JsonResponse({"ok": True, "database": "ok"})
+    try:
+        executor = MigrationExecutor(connection)
+        plan = executor.migration_plan(executor.loader.graph.leaf_nodes())
+    except DatabaseError as exc:
+        return JsonResponse(
+            {
+                "ok": False,
+                "database": "ok",
+                "migrations": "error",
+                "error_type": exc.__class__.__name__,
+            },
+            status=503,
+        )
+
+    pending_migrations = [
+        f"{migration.app_label}.{migration.name}"
+        for migration, backwards in plan
+        if not backwards
+    ]
+    if pending_migrations:
+        return JsonResponse(
+            {
+                "ok": False,
+                "database": "ok",
+                "migrations": "pending",
+                "pending_migrations": pending_migrations,
+            },
+            status=503,
+        )
+
+    return JsonResponse({"ok": True, "database": "ok", "migrations": "ok"})
 
 
 def build_department_cards(user=None):

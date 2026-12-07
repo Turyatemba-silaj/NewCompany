@@ -12,12 +12,7 @@ try:
             from django.core.management import call_command
 
             django.setup()
-            try:
-                call_command("migrate", interactive=False, verbosity=0)
-            except Exception:
-                if os.environ.get("DJANGO_AUTO_MIGRATE_STRICT", "0").lower() in {"1", "true", "yes", "on"}:
-                    raise
-                traceback.print_exc()
+            call_command("migrate", interactive=False, verbosity=1)
 
     from NewCompany.wsgi import application
 except Exception as exc:

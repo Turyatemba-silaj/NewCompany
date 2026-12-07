@@ -1,4 +1,5 @@
 ﻿import csv
+import json
 import io
 from zipfile import ZipFile
 from tempfile import TemporaryDirectory
@@ -14,6 +15,7 @@ from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
+from django.db.migrations import Migration
 from django.forms import modelformset_factory
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
@@ -26,7 +28,7 @@ from .accounts import AccountEmailDeliveryError, send_account_password_link
 from .finance import salary_payslip_context
 from .forms_base import get_default_shift
 from .forms_finance import AdvanceForm, ExpenseForm, InvoiceForm
-from .views import get_config
+from .views import get_config, system_health
 from .forms_hr import DisciplinaryActionForm, EmployeeForm, PerformanceEvaluationForm
 from .forms_operations import DeploymentForm, SiteForm, SitePostForm
 from .middleware import RequestAuditMiddleware
@@ -180,6 +182,47 @@ class EmployeeConfigTests(SimpleTestCase):
         self.assertNotIn("deployment_area", config.get("detail_fields", []))
         self.assertIn("current_deployment_area", config.get("fields", []))
         self.assertIn("current_deployment_area", config.get("detail_fields", []))
+
+
+class SystemHealthTests(SimpleTestCase):
+    def test_health_endpoint_reports_pending_migrations_as_unavailable(self):
+        migration = Migration("missing_column", "webroaster")
+
+        with patch("webroaster.views.connection"):
+            with patch("webroaster.views.MigrationExecutor") as executor_class:
+                executor = executor_class.return_value
+                executor.loader.graph.leaf_nodes.return_value = []
+                executor.migration_plan.return_value = [(migration, False)]
+                response = system_health(
+                    RequestFactory().get("/system/health/")
+                )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            json.loads(response.content),
+            {
+                "ok": False,
+                "database": "ok",
+                "migrations": "pending",
+                "pending_migrations": ["webroaster.missing_column"],
+            },
+        )
+
+    def test_health_endpoint_reports_current_migration_state(self):
+        with patch("webroaster.views.connection"):
+            with patch("webroaster.views.MigrationExecutor") as executor_class:
+                executor = executor_class.return_value
+                executor.loader.graph.leaf_nodes.return_value = []
+                executor.migration_plan.return_value = []
+                response = system_health(
+                    RequestFactory().get("/system/health/")
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            json.loads(response.content),
+            {"ok": True, "database": "ok", "migrations": "ok"},
+        )
 
 
 class SitePostCapacityTests(TestCase):
