@@ -597,6 +597,9 @@ class Shift(models.Model):
 
 class Asset(models.Model):
     """Stores all company-owned assets in inventory."""
+    LOW_STOCK_THRESHOLD = 10
+    STOCK_CONSUMING_ASSIGNMENT_STATUSES = ("assigned", "lost", "damaged")
+
     asset_id = models.AutoField(primary_key=True)
     ASSET_TYPE_CHOICES = [
         ('vehicle', 'Vehicle'),
@@ -638,7 +641,21 @@ class Asset(models.Model):
 
     @property
     def assets_issued_out(self):
-        return sum(assignment.quantity for assignment in self.assignments.filter(status='assigned'))
+        prefetched_assignments = getattr(
+            self, "_prefetched_objects_cache", {}
+        ).get("assignments")
+        if prefetched_assignments is not None:
+            return sum(
+                assignment.quantity
+                for assignment in prefetched_assignments
+                if assignment.status in self.STOCK_CONSUMING_ASSIGNMENT_STATUSES
+            )
+        return sum(
+            assignment.quantity
+            for assignment in self.assignments.filter(
+                status__in=self.STOCK_CONSUMING_ASSIGNMENT_STATUSES
+            )
+        )
 
     @property
     def stock_balance(self):
@@ -646,7 +663,7 @@ class Asset(models.Model):
 
     @property
     def is_low_stock(self):
-        return self.stock_balance <= 10
+        return self.stock_balance <= self.LOW_STOCK_THRESHOLD
 
     @property
     def low_stock_message(self):
@@ -724,6 +741,30 @@ class AssetAssignment(models.Model):
             raise ValidationError("Return date is required when an asset is returned.")
         if self.status in ('lost', 'damaged') and not self.accountability_notes:
             raise ValidationError("Accountability notes are required for lost or damaged assets.")
+        if (
+            self.asset_id
+            and self.status in Asset.STOCK_CONSUMING_ASSIGNMENT_STATUSES
+            and self.quantity
+        ):
+            existing_assignments = self.asset.assignments.filter(
+                status__in=Asset.STOCK_CONSUMING_ASSIGNMENT_STATUSES
+            )
+            if self.pk:
+                existing_assignments = existing_assignments.exclude(pk=self.pk)
+            already_unavailable = sum(
+                existing_assignments.values_list("quantity", flat=True)
+            )
+            available_quantity = self.asset.quantity - already_unavailable
+            if self.quantity > available_quantity:
+                raise ValidationError(
+                    {
+                        "quantity": (
+                            f"Only {max(available_quantity, 0)} "
+                            f"{self.asset.get_asset_type_display().lower()} unit(s) "
+                            "are available in stock."
+                        )
+                    }
+                )
 
     def sync_accountability_status(self):
         if self.status == 'returned':
@@ -744,8 +785,27 @@ class AssetAssignment(models.Model):
             update_fields = set(update_fields)
             update_fields.update({'accountability_status', 'acknowledged_at'})
             kwargs['update_fields'] = list(update_fields)
-        self.full_clean()
-        super().save(*args, **kwargs)
+        with transaction.atomic():
+            asset_ids = {self.asset_id} if self.asset_id else set()
+            if self.pk:
+                previous_asset_id = (
+                    type(self).objects.select_for_update()
+                    .filter(pk=self.pk)
+                    .values_list("asset_id", flat=True)
+                    .first()
+                )
+                if previous_asset_id:
+                    asset_ids.add(previous_asset_id)
+            locked_assets = {
+                asset.pk: asset
+                for asset in Asset.objects.select_for_update()
+                .filter(pk__in=asset_ids)
+                .order_by("pk")
+            }
+            if self.asset_id in locked_assets:
+                self.asset = locked_assets[self.asset_id]
+            self.full_clean()
+            super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.asset} x {self.quantity}"

@@ -91,6 +91,42 @@ def show_save_warnings(request, objects):
             messages.warning(request, warning)
 
 
+def asset_stock_snapshot(asset_ids):
+    asset_ids = set(asset_ids)
+    if not asset_ids:
+        return {}
+
+    asset_types = Asset.objects.filter(pk__in=asset_ids).values_list(
+        "asset_type", flat=True
+    )
+    assets = list(
+        Asset.objects.filter(asset_type__in=asset_types).prefetch_related(
+            "assignments"
+        )
+    )
+    return {
+        (group.asset_type, group.asset_name_key): group
+        for group in asset_stock_groups(assets)
+        if any(asset.pk in asset_ids for asset in group.assets)
+    }
+
+
+def notify_asset_stock_threshold(request, before, after):
+    for key, group in after.items():
+        previous_group = before.get(key)
+        if (
+            previous_group
+            and previous_group.stock_balance > Asset.LOW_STOCK_THRESHOLD
+            and group.stock_balance <= Asset.LOW_STOCK_THRESHOLD
+        ):
+            asset_name = group.asset_name or group.get_asset_type_display()
+            messages.warning(
+                request,
+                f"Low stock alert: {asset_name} has {group.stock_balance} "
+                f"unit(s) remaining (reorder threshold: {Asset.LOW_STOCK_THRESHOLD}).",
+            )
+
+
 def procurement_request_post_data(request):
     if request.method != "POST":
         return None
@@ -757,7 +793,28 @@ def model_create(request, model_name):
         initial=initial_rows,
     )
     if request.method == "POST" and entry_formset.is_valid():
-        objects = entry_formset.save()
+        if model_name == "asset-assignments":
+            asset_ids = {
+                form.cleaned_data["asset"].pk
+                for form in entry_formset.forms
+                if form.cleaned_data.get("asset")
+                and form.cleaned_data.get("status")
+                in Asset.STOCK_CONSUMING_ASSIGNMENT_STATUSES
+            }
+            try:
+                with transaction.atomic():
+                    stock_before = asset_stock_snapshot(asset_ids)
+                    objects = entry_formset.save()
+                    stock_after = asset_stock_snapshot(asset_ids)
+            except ValidationError as exc:
+                entry_formset._non_form_errors = entry_formset.error_class(
+                    exc.messages
+                )
+                objects = []
+            else:
+                notify_asset_stock_threshold(request, stock_before, stock_after)
+        else:
+            objects = entry_formset.save()
         show_save_warnings(request, objects)
         if model_name == "advances":
             for advance in objects:
@@ -770,7 +827,8 @@ def model_create(request, model_name):
             if len(objects) == 1:
                 return redirect("webroaster:detail", model_name=model_name, pk=objects[0].pk)
             return redirect("webroaster:list", model_name=model_name)
-        messages.warning(request, "Enter at least one row before saving.")
+        if not entry_formset.non_form_errors():
+            messages.warning(request, "Enter at least one row before saving.")
 
     context = {
         "model_name": model_name,
@@ -864,28 +922,48 @@ def model_update(request, model_name, pk):
             proforma_item_formset._non_form_errors = proforma_item_formset.error_class(["Add at least one proforma item line."])
             proforma_items_are_valid = False
         if form_is_valid and formset_is_valid and invoice_items_are_valid and proforma_items_are_valid:
-            obj = form.save()
-            show_save_warnings(request, obj)
-            if model_name == "disciplinary-actions":
-                notify_disciplinary_employee(obj)
-            if deliverable_formset is not None:
-                deliverable_formset.instance = obj
-                deliverable_formset.save()
-                obj.update_contract_value()
-            if invoice_item_formset is not None and has_invoice_items:
-                invoice_item_formset.instance = obj
-                invoice_item_formset.save()
-                obj.save(update_fields=invoice_update_fields())
-            if proforma_item_formset is not None:
-                proforma_item_formset.instance = obj
-                proforma_item_formset.save()
-                obj.save(update_fields=["subtotal_amount", "tax_amount", "total_amount", "status", "purchase_order", "updated_at"])
-            if model_name == "invoices" and previous_invoice_status != "sent" and obj.status == "sent":
-                notification = notify_invoice_issued(obj, request)
-                if not notification["sent"]:
-                    messages.warning(request, notification["error"])
-            messages.success(request, f"{config['title']} record updated successfully.")
-            return redirect("webroaster:detail", model_name=model_name, pk=obj.pk)
+            asset_assignment_save_failed = False
+            if model_name == "asset-assignments":
+                asset_ids = {obj.asset_id, form.cleaned_data["asset"].pk}
+                try:
+                    with transaction.atomic():
+                        stock_before = asset_stock_snapshot(asset_ids)
+                        obj = form.save()
+                        stock_after = asset_stock_snapshot(asset_ids)
+                except ValidationError as exc:
+                    for field_name, errors in exc.error_dict.items():
+                        form.add_error(
+                            field_name if field_name in form.fields else None,
+                            errors,
+                        )
+                    obj.refresh_from_db()
+                    asset_assignment_save_failed = True
+                else:
+                    notify_asset_stock_threshold(request, stock_before, stock_after)
+            else:
+                obj = form.save()
+            if not asset_assignment_save_failed:
+                show_save_warnings(request, obj)
+                if model_name == "disciplinary-actions":
+                    notify_disciplinary_employee(obj)
+                if deliverable_formset is not None:
+                    deliverable_formset.instance = obj
+                    deliverable_formset.save()
+                    obj.update_contract_value()
+                if invoice_item_formset is not None and has_invoice_items:
+                    invoice_item_formset.instance = obj
+                    invoice_item_formset.save()
+                    obj.save(update_fields=invoice_update_fields())
+                if proforma_item_formset is not None:
+                    proforma_item_formset.instance = obj
+                    proforma_item_formset.save()
+                    obj.save(update_fields=["subtotal_amount", "tax_amount", "total_amount", "status", "purchase_order", "updated_at"])
+                if model_name == "invoices" and previous_invoice_status != "sent" and obj.status == "sent":
+                    notification = notify_invoice_issued(obj, request)
+                    if not notification["sent"]:
+                        messages.warning(request, notification["error"])
+                messages.success(request, f"{config['title']} record updated successfully.")
+                return redirect("webroaster:detail", model_name=model_name, pk=obj.pk)
 
     context = {
         "model_name": model_name,

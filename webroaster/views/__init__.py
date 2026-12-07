@@ -55,6 +55,7 @@ from webroaster.forms_hr import (
 )
 from webroaster.forms_operations import (
     AssetAssignmentForm,
+    AssetAssignmentFormSet,
     AssetForm,
     AttendanceForm,
     ClientForm,
@@ -417,7 +418,7 @@ class AssetStockGroup:
 
     @property
     def is_low_stock(self):
-        return self.stock_balance <= 10
+        return self.stock_balance <= Asset.LOW_STOCK_THRESHOLD
 
     @property
     def group_query(self):
@@ -497,6 +498,8 @@ def build_create_formset(config):
     }
     if config.get("entry_fields"):
         kwargs["fields"] = config["entry_fields"]
+    if config["model"] is AssetAssignment:
+        kwargs["formset"] = AssetAssignmentFormSet
     return modelformset_factory(config["model"], **kwargs)
 
 

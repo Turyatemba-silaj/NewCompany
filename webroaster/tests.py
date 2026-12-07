@@ -28,11 +28,11 @@ from .accounts import AccountEmailDeliveryError, send_account_password_link
 from .finance import salary_payslip_context
 from .forms_base import get_default_shift
 from .forms_finance import AdvanceForm, ExpenseForm, InvoiceForm
-from .views import get_config, system_health
+from .views import build_create_formset, get_config, system_health
 from .forms_hr import DisciplinaryActionForm, EmployeeForm, PerformanceEvaluationForm
 from .forms_operations import DeploymentForm, SiteForm, SitePostForm
 from .middleware import RequestAuditMiddleware
-from .models import AccessChangeLog, Advance, AdvanceNotification, Attendance, AuditLog, Budget, BudgetNotification, Client, ClientUserAccess, CompanyEvent, Contract, ContractDeliverable, Deployment, DeploymentArea, Disciplinary_Action, DisciplinaryNotification, Employee, Expense, ExpenseNotification, GuardPresenceVerification, Invoice, InvoiceBillableItem, JobApplication, JobPosting, Leave, LeaveNotification, Notification, PatrolCheckpoint, PatrolCheckpointVisit, PatrolRoute, PatrolSession, Paymee, PayrollDeduction, Payment, Performance_Evaluation, GoodsReceivedNote, ProcurementApproval, ProcurementNotification, ProcurementRequisition, PurchaseOrder, Region, Roster, RosterAssignment, Salary, SitePost, SupervisorVisit, SupplierInvoice, SupplierPayment, SupplierProformaInvoice, SupplierProformaItemPrice, Shift, Site, Supplier, WebsiteAdvertisement, WebsiteResource, AssociatedLink
+from .models import AccessChangeLog, Advance, AdvanceNotification, Asset, AssetAssignment, Attendance, AuditLog, Budget, BudgetNotification, Client, ClientUserAccess, CompanyEvent, Contract, ContractDeliverable, Deployment, DeploymentArea, Disciplinary_Action, DisciplinaryNotification, Employee, Expense, ExpenseNotification, GuardPresenceVerification, Invoice, InvoiceBillableItem, JobApplication, JobPosting, Leave, LeaveNotification, Notification, PatrolCheckpoint, PatrolCheckpointVisit, PatrolRoute, PatrolSession, Paymee, PayrollDeduction, Payment, Performance_Evaluation, GoodsReceivedNote, ProcurementApproval, ProcurementNotification, ProcurementRequisition, PurchaseOrder, Region, Roster, RosterAssignment, Salary, SitePost, SupervisorVisit, SupplierInvoice, SupplierPayment, SupplierProformaInvoice, SupplierProformaItemPrice, Shift, Site, Supplier, WebsiteAdvertisement, WebsiteResource, AssociatedLink
 from .hr import notify_disciplinary_employee
 from .operations import build_monthly_roster_matrix, build_supervisor_checklist_rows, default_monthly_roster_period, import_flat_roster, import_matrix_roster, next_roster_period, parse_scheduled_period, read_xlsx_rows, rotating_scheduled_guards, write_monthly_roster_csv
 
@@ -223,6 +223,126 @@ class SystemHealthTests(SimpleTestCase):
             json.loads(response.content),
             {"ok": True, "database": "ok", "migrations": "ok"},
         )
+
+
+class AssetAssignmentStockTests(TestCase):
+    def setUp(self):
+        region = Region.objects.create(region_name="Asset Stock Region")
+        self.site = Site.objects.create(
+            region=region,
+            site_name="Asset Stock Site",
+            site_address="Kampala",
+        )
+        self.asset = Asset.objects.create(
+            asset_type="equipment",
+            asset_name="Radio",
+            quantity=5,
+        )
+
+    def create_assignment(self, quantity, **kwargs):
+        return AssetAssignment.objects.create(
+            asset=self.asset,
+            quantity=quantity,
+            site=self.site,
+            **kwargs,
+        )
+
+    def test_assignment_cannot_exceed_remaining_stock(self):
+        self.create_assignment(4)
+
+        with self.assertRaises(ValidationError):
+            self.create_assignment(2)
+
+        self.assertEqual(self.asset.stock_balance, 1)
+
+    def test_assignment_update_excludes_its_existing_quantity(self):
+        assignment = self.create_assignment(4)
+        assignment.quantity = 5
+
+        assignment.save()
+
+        self.assertEqual(self.asset.stock_balance, 0)
+        assignment.quantity = 6
+        with self.assertRaises(ValidationError):
+            assignment.save()
+        assignment.refresh_from_db()
+        self.assertEqual(assignment.quantity, 5)
+
+    def test_returned_assets_restore_available_stock(self):
+        self.create_assignment(
+            5,
+            assigned_date=date(2026, 12, 1),
+            status="returned",
+            return_date=date(2026, 12, 1),
+        )
+
+        assignment = self.create_assignment(5)
+
+        self.assertEqual(assignment.quantity, 5)
+        self.assertEqual(self.asset.stock_balance, 0)
+
+    def test_lost_assets_do_not_return_to_available_stock(self):
+        self.create_assignment(
+            5,
+            status="lost",
+            accountability_notes="Loss recorded",
+        )
+
+        self.assertEqual(self.asset.stock_balance, 0)
+
+    def test_create_formset_checks_combined_quantity_for_same_asset(self):
+        formset_class = build_create_formset(get_config("asset-assignments"))
+        data = {
+            "records-TOTAL_FORMS": "2",
+            "records-INITIAL_FORMS": "0",
+            "records-MIN_NUM_FORMS": "0",
+            "records-MAX_NUM_FORMS": "1000",
+        }
+        for index in range(2):
+            data.update({
+                f"records-{index}-asset": str(self.asset.pk),
+                f"records-{index}-quantity": "3",
+                f"records-{index}-site": str(self.site.pk),
+                f"records-{index}-assigned_date": "2026-12-01",
+                f"records-{index}-status": "assigned",
+                f"records-{index}-condition_issued": "good",
+            })
+
+        formset = formset_class(
+            data=data,
+            queryset=AssetAssignment.objects.none(),
+            prefix="records",
+        )
+
+        self.assertFalse(formset.is_valid())
+        self.assertIn("available in stock", str(formset.errors))
+        self.assertEqual(AssetAssignment.objects.count(), 0)
+
+    def test_assignment_crossing_ten_units_shows_low_stock_alert(self):
+        self.asset.quantity = 11
+        self.asset.save()
+        login_test_staff(self.client, "asset-stock-alert")
+
+        response = self.client.post(
+            reverse("webroaster:create", args=["asset-assignments"]),
+            {
+                "records-TOTAL_FORMS": "1",
+                "records-INITIAL_FORMS": "0",
+                "records-MIN_NUM_FORMS": "0",
+                "records-MAX_NUM_FORMS": "1000",
+                "records-0-asset": str(self.asset.pk),
+                "records-0-quantity": "1",
+                "records-0-site": str(self.site.pk),
+                "records-0-assigned_date": "2026-12-01",
+                "records-0-status": "assigned",
+                "records-0-condition_issued": "good",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Low stock alert: Radio has 10")
+        self.assertEqual(self.asset.stock_balance, 10)
 
 
 class SitePostCapacityTests(TestCase):

@@ -1,6 +1,6 @@
 ﻿from django import forms
 from django.db.models import Q
-from django.forms import inlineformset_factory, modelformset_factory
+from django.forms import BaseModelFormSet, inlineformset_factory, modelformset_factory
 from django.utils.dateparse import parse_datetime
 from django.utils import timezone
 
@@ -427,6 +427,47 @@ class AssetAssignmentForm(StyledModelForm):
         elif not any(assignment_fields.values()):
             self.add_error("asset", "Choose who or where this asset is assigned to.")
         return cleaned_data
+
+
+class AssetAssignmentFormSet(BaseModelFormSet):
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+
+        requested_by_asset = {}
+        forms_by_asset = {}
+        for form in self.forms:
+            data = form.cleaned_data
+            asset = data.get("asset")
+            if (
+                not asset
+                or data.get("DELETE")
+                or data.get("status")
+                not in Asset.STOCK_CONSUMING_ASSIGNMENT_STATUSES
+            ):
+                continue
+            requested_by_asset[asset.pk] = (
+                requested_by_asset.get(asset.pk, 0) + data.get("quantity", 0)
+            )
+            forms_by_asset.setdefault(asset.pk, []).append(form)
+
+        for asset_id, requested_quantity in requested_by_asset.items():
+            asset = Asset.objects.get(pk=asset_id)
+            already_unavailable = sum(
+                asset.assignments.filter(
+                    status__in=Asset.STOCK_CONSUMING_ASSIGNMENT_STATUSES
+                ).values_list("quantity", flat=True)
+            )
+            available_quantity = asset.quantity - already_unavailable
+            if requested_quantity > available_quantity:
+                message = (
+                    f"Only {max(available_quantity, 0)} "
+                    f"{asset.get_asset_type_display().lower()} unit(s) "
+                    "are available in stock for these assignments."
+                )
+                for form in forms_by_asset[asset_id]:
+                    form.add_error("quantity", message)
 
 
 class DeploymentForm(DateRangeValidationMixin, StyledModelForm):
