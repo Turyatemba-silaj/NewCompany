@@ -336,3 +336,55 @@ class UserScopeGrant(models.Model):
 
     def __str__(self):
         return f"{self.user} - {self.role} - {self.organization}"
+
+class EnterpriseRole(models.Model):
+
+    group = models.OneToOneField(
+        "auth.Group",
+        on_delete=models.PROTECT,
+        related_name="enterprise_role"
+    )
+
+    display_name = models.CharField(
+        max_length=150,
+        unique=True
+    )
+
+    description = models.TextField(blank=True)
+
+    permissions = models.ManyToManyField(
+        "auth.Permission",
+        blank=True,
+        related_name="enterprise_roles"
+    )
+
+    is_active = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["display_name"]
+
+    def clean(self):
+        super().clean()
+
+        if self.group_id:
+            if not self.group.name.startswith("SECURE360 | "):
+                raise ValidationError(
+                    "Enterprise roles require a dedicated group."
+                )
+
+            if self.group.permissions.exists():
+                raise ValidationError(
+                    "Enterprise groups must not contain global permissions."
+                )
+
+            if self.group.user_set.exists():
+                raise ValidationError(
+                    "Enterprise groups must not contain direct memberships."
+                )
+
+    def __str__(self):
+        return self.display_name
