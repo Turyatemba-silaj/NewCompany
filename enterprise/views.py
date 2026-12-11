@@ -266,4 +266,3 @@ def employee_assignments(request):
             "unassigned_count": employee_count - assigned_count,
         }
     )
-

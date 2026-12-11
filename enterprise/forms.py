@@ -153,4 +153,3 @@ class EmployeeAssignmentForm(forms.Form):
                 )
 
         return cleaned
-
