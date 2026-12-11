@@ -1,0 +1,284 @@
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
+
+from enterprise.models import EnterpriseRole
+from webroaster.models import AccessChangeLog
+
+
+ROLE_PREFIX = "SECURE360 | "
+
+ALLOWED_APPS = {
+    "webroaster",
+    "banking",
+    "enterprise",
+}
+
+PROTECTED_MODELS = {
+    "enterpriserole",
+    "userscopegrant",
+    "accesschangelog",
+    "auditlog",
+    "workflowaction",
+}
+
+
+def require_role_administrator(actor):
+
+    if not actor.is_authenticated or not actor.pk:
+        raise PermissionDenied("Authentication required.")
+
+    administrator = get_user_model().objects.filter(
+        pk=actor.pk,
+        is_active=True,
+        is_staff=True,
+        is_superuser=True
+    ).first()
+
+    if administrator is None:
+        raise PermissionDenied(
+            "Only active system superusers may configure roles."
+        )
+
+    return administrator
+
+
+def validate_reason(reason):
+
+    reason = (reason or "").strip()
+
+    if not reason:
+        raise ValidationError(
+            "A reason for the access change is required."
+        )
+
+    return reason
+
+
+def available_role_permissions():
+
+    return Permission.objects.filter(
+        content_type__app_label__in=ALLOWED_APPS
+    ).exclude(
+        content_type__model__in=PROTECTED_MODELS
+    ).select_related(
+        "content_type"
+    ).order_by(
+        "content_type__app_label",
+        "content_type__model",
+        "codename"
+    )
+
+
+def role_snapshot(role):
+
+    permissions = role.permissions.select_related(
+        "content_type"
+    ).order_by(
+        "content_type__app_label",
+        "codename"
+    )
+
+    return {
+        "role_id": role.pk,
+        "group_id": role.group_id,
+        "display_name": role.display_name,
+        "description": role.description,
+        "is_active": role.is_active,
+        "permissions": [
+            {
+                "id": permission.pk,
+                "app": permission.content_type.app_label,
+                "model": permission.content_type.model,
+                "codename": permission.codename,
+            }
+            for permission in permissions
+        ],
+    }
+
+
+def write_role_audit(
+    *,
+    actor,
+    role,
+    action,
+    previous,
+    reason
+):
+
+    current = role_snapshot(role)
+    current["reason"] = reason
+
+    AccessChangeLog.objects.create(
+        actor=actor,
+        affected_group=role.group,
+        action=action,
+        previous_values=previous,
+        new_values=current
+    )
+
+
+@transaction.atomic
+def create_enterprise_role(
+    *,
+    actor,
+    name,
+    description="",
+    reason
+):
+
+    actor = require_role_administrator(actor)
+    reason = validate_reason(reason)
+
+    name = (name or "").strip()
+
+    if not name or len(name) > 135:
+        raise ValidationError("Invalid role name.")
+
+    if "|" in name:
+        raise ValidationError(
+            "Role names cannot contain the pipe character."
+        )
+
+    if EnterpriseRole.objects.filter(
+        display_name__iexact=name
+    ).exists():
+        raise ValidationError("Role already exists.")
+
+    group_name = ROLE_PREFIX + name
+
+    if Group.objects.filter(
+        name__iexact=group_name
+    ).exists():
+        raise ValidationError("Role group already exists.")
+
+    group = Group.objects.create(name=group_name)
+
+    role = EnterpriseRole(
+        group=group,
+        display_name=name,
+        description=description,
+        is_active=False
+    )
+
+    role.full_clean()
+    role.save()
+
+    write_role_audit(
+        actor=actor,
+        role=role,
+        action="enterprise_role_create",
+        previous={},
+        reason=reason
+    )
+
+    return role
+
+
+@transaction.atomic
+def configure_role_permissions(
+    *,
+    actor,
+    role_id,
+    permission_ids,
+    reason
+):
+
+    actor = require_role_administrator(actor)
+    reason = validate_reason(reason)
+
+    role = EnterpriseRole.objects.select_for_update().get(
+        pk=role_id
+    )
+
+    role.full_clean()
+
+    if role.is_active:
+        raise ValidationError(
+            "Deactivate the role before changing permissions."
+        )
+
+    try:
+        requested_ids = {
+            int(value) for value in permission_ids
+        }
+    except (TypeError, ValueError):
+        raise ValidationError("Invalid permission selection.")
+
+    permissions = list(
+        available_role_permissions().filter(
+            pk__in=requested_ids
+        )
+    )
+
+    if {p.pk for p in permissions} != requested_ids:
+        raise ValidationError(
+            "One or more permissions are invalid or protected."
+        )
+
+    codenames = {
+        (p.content_type.app_label, p.codename)
+        for p in permissions
+    }
+
+    advance_authorities = {
+        ("webroaster", "verify_advance"),
+        ("webroaster", "approve_advance"),
+        ("webroaster", "pay_advance"),
+    }
+
+    if len(codenames & advance_authorities) > 1:
+        raise ValidationError(
+            "Conflicting salary advance authorities."
+        )
+
+    previous = role_snapshot(role)
+
+    role.permissions.set(permissions)
+
+    role.full_clean()
+
+    write_role_audit(
+        actor=actor,
+        role=role,
+        action="enterprise_role_permissions",
+        previous=previous,
+        reason=reason
+    )
+
+    return role
+
+
+@transaction.atomic
+def deactivate_enterprise_role(
+    *,
+    actor,
+    role_id,
+    reason
+):
+
+    actor = require_role_administrator(actor)
+    reason = validate_reason(reason)
+
+    role = EnterpriseRole.objects.select_for_update().get(
+        pk=role_id
+    )
+
+    previous = role_snapshot(role)
+
+    role.is_active = False
+
+    role.save(
+        update_fields=["is_active", "updated_at"]
+    )
+
+    write_role_audit(
+        actor=actor,
+        role=role,
+        action="enterprise_role_deactivate",
+        previous=previous,
+        reason=reason
+    )
+
+    return role
