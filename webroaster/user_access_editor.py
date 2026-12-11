@@ -42,7 +42,7 @@ class UserAccessForm(forms.Form):
         groups = self.cleaned_data["groups"]
         if self.target.is_staff and not any(group.name in ROLE_GROUPS or group.name in ROLE_NAMES for group in groups):
             raise forms.ValidationError(
-                "Select a NewCompany staff role. Use Block on Access Control to suspend access."
+                "Select a SECURE360 staff role. Use Block on Access Control to suspend access."
             )
         return groups
 

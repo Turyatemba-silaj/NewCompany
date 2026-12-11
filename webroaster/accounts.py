@@ -243,15 +243,15 @@ def send_account_password_link(request, user, *, invitation=False):
         {
             "user": user,
             "link": link,
-            "company_name": getattr(settings, "COMPANY_NAME", "NewCompany"),
+            "company_name": getattr(settings, "COMPANY_NAME", "SECURE360"),
             "invitation": invitation,
             "client_portal": user.client_access.exists(),
         },
     )
     subject = (
-        f"{getattr(settings, 'COMPANY_NAME', 'NewCompany')} account invitation"
+        f"{getattr(settings, 'COMPANY_NAME', 'SECURE360')} account invitation"
         if invitation
-        else f"{getattr(settings, 'COMPANY_NAME', 'NewCompany')} password reset"
+        else f"{getattr(settings, 'COMPANY_NAME', 'SECURE360')} password reset"
     )
     try:
         sent = send_mail(

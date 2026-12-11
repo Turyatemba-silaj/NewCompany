@@ -94,7 +94,7 @@ def notify_expiring_contracts(request, today=None):
         message = (
             f"The contract with {contract.client.client_name} expires on "
             f"{contract.contract_end_date} and has {days_remaining} days remaining. "
-            "Please contact NewCompany to discuss renewal."
+            "Please contact SECURE360 to discuss renewal."
         )
         result = send_client_email_notification(
             content_object=contract,

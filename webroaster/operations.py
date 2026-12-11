@@ -974,7 +974,7 @@ def roster_site_reference(site):
 
 
 def _write_monthly_roster_csv(response, site, period_start, period_end, assignments):
-    company_name = getattr(settings, "COMPANY_NAME", "NewCompany")
+    company_name = getattr(settings, "COMPANY_NAME", "SECURE360")
     dates, rows = _build_monthly_roster_matrix(site, period_start, period_end, assignments)
     writer = csv.writer(response)
     trailing_blanks = [""] * len(dates)
@@ -1466,7 +1466,7 @@ def supervisor_checklist(request):
         "shortage_rows": shortage_rows,
         "deployments": deployments,
         "selected": selected,
-        "company_name": getattr(settings, "COMPANY_NAME", "NewCompany"),
+        "company_name": getattr(settings, "COMPANY_NAME", "SECURE360"),
         "prepared_at": timezone.localtime(),
     }
     return render_page(request, "webroaster/supervisor_checklist.html", context, "deployments")
@@ -1883,7 +1883,7 @@ def client_payment_receipt(request, pk):
     total_paid_to_date = prior_paid + payment.amount
     payment_record = Paymee.objects.filter(invoice=payment.invoice).first()
     context = {
-        "company_name": getattr(settings, "COMPANY_NAME", "NewCompany"),
+        "company_name": getattr(settings, "COMPANY_NAME", "SECURE360"),
         "payment": payment,
         "invoice": payment.invoice,
         "client": payment.invoice.client,
@@ -2562,7 +2562,7 @@ def incident_investigation_report(request, pk):
     site_guards = incident.site.guards.order_by("first_name", "last_name", "employee_number")
     context = {
         "title": f"Investigation Report - Incident {incident.pk}",
-        "company_name": getattr(settings, "COMPANY_NAME", "NewCompany"),
+        "company_name": getattr(settings, "COMPANY_NAME", "SECURE360"),
         "incident": incident,
         "site": incident.site,
         "client": incident.site.client,

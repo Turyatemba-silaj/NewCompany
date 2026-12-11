@@ -136,7 +136,7 @@ def client_service_excel_response(context):
         sheet.set_landscape()
         sheet.fit_to_pages(1, 0)
         sheet.set_margins(0.3, 0.3, 0.5, 0.5)
-        sheet.set_header("&LNewCompany | Client Account Portal&R" + name)
+        sheet.set_header("&LSECURE360 | Client Account Portal&R" + name)
         sheet.set_footer("&LConfidential client report&CPage &P of &N&R" + context["period_start"].strftime("%B %Y"))
         sheet.repeat_rows(header_row, header_row)
         sheet.hide_gridlines(2)
@@ -251,7 +251,7 @@ def client_service_pdf_response(context):
         topMargin=17 * mm,
         bottomMargin=15 * mm,
         title=f"Client Account Report — {context['period_start']:%B %Y}",
-        author="NewCompany",
+        author="SECURE360",
     )
     navy = colors.HexColor("#17324D")
     teal = colors.HexColor("#087E8B")
@@ -377,7 +377,7 @@ def client_service_pdf_response(context):
         canvas.line(doc.leftMargin, page_size[1] - 12 * mm, page_size[0] - doc.rightMargin, page_size[1] - 12 * mm)
         canvas.setFont("Helvetica-Bold", 8)
         canvas.setFillColor(navy)
-        canvas.drawString(doc.leftMargin, page_size[1] - 9 * mm, "NEWCOMPANY  |  SECURITY SERVICES")
+        canvas.drawString(doc.leftMargin, page_size[1] - 9 * mm, "SECURE360  |  SECURITY SERVICES")
         canvas.setFont("Helvetica", 7)
         canvas.setFillColor(colors.HexColor("#526779"))
         canvas.drawString(doc.leftMargin, 8 * mm, "Confidential client report")

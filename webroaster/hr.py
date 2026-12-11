@@ -269,7 +269,7 @@ def employee_profile_pdf(request, pk):
 
     story = [
         build_table([[
-            [p(getattr(settings, "COMPANY_NAME", "NewCompany"), heading), p("Employee Profile Report", small)],
+            [p(getattr(settings, "COMPANY_NAME", "SECURE360"), heading), p("Employee Profile Report", small)],
             [p("Generated", right), p(timezone.localtime().strftime("%Y-%m-%d %H:%M"), right)],
         ]], [125 * mm, 40 * mm]),
         Spacer(1, 6),

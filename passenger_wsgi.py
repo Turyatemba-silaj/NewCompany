@@ -1,5 +1,5 @@
 import os
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "NewCompany.settings")
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "secure360.settings")
 
-from NewCompany.wsgi import application
+from secure360.wsgi import application

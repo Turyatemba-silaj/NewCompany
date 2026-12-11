@@ -1,4 +1,4 @@
-"""Django settings for the NewCompany project."""
+"""Django settings for the SECURE360 project."""
 
 import os
 import re
@@ -186,7 +186,7 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
-ROOT_URLCONF = "NewCompany.urls"
+ROOT_URLCONF = "secure360.urls"
 
 TEMPLATES = [
     {
@@ -203,7 +203,7 @@ TEMPLATES = [
     },
 ]
 
-WSGI_APPLICATION = "NewCompany.wsgi.application"
+WSGI_APPLICATION = "secure360.wsgi.application"
 
 
 # Database
@@ -291,7 +291,7 @@ USE_TZ = True
 
 
 STATIC_URL = "/static/"
-STATICFILES_DIRS = [BASE_DIR / "NewCompany" / "static"]
+STATICFILES_DIRS = [BASE_DIR / "secure360" / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 MEDIA_URL = "/media/"
@@ -305,7 +305,7 @@ MEDIA_ROOT = Path(
 
 LOGIN_URL = "/staff/login/"
 LOGIN_REDIRECT_URL = "/dashboard/"
-COMPANY_NAME = "NewCompany"
+COMPANY_NAME = "SECURE360"
 
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "").strip()
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))

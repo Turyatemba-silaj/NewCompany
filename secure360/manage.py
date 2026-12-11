@@ -9,7 +9,7 @@ def main():
     """Run administrative tasks."""
     project_dir = Path(__file__).resolve().parent
     sys.path.insert(0, str(project_dir.parent))
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "NewCompany.settings")
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "secure360.settings")
 
     try:
         from django.core.management import execute_from_command_line

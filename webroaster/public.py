@@ -84,7 +84,7 @@ def public_page(request, page):
             "title": "Who We Are",
             "active_public": "who-we-are",
             "heading": "A disciplined security partner built for Ugandan operations.",
-            "body": "NewCompany provides trained personnel, site supervision, incident reporting, and operational accountability for clients that need dependable protection.",
+            "body": "SECURE360 provides trained personnel, site supervision, incident reporting, and operational accountability for clients that need dependable protection.",
         },
         "what-we-do": {
             "title": "What We Do",

@@ -291,7 +291,7 @@ def aging_report(request):
     context = {
         "title": "Receivables Aging Report",
         "report_date": today,
-        "company_name": getattr(settings, "COMPANY_NAME", "NewCompany"),
+        "company_name": getattr(settings, "COMPANY_NAME", "SECURE360"),
         "report_rows": report_rows,
         "total_receipts": total_receipts,
         "total_invoices": total_invoices,
@@ -1242,7 +1242,7 @@ def salary_payslip_pdf(request, pk):
     story = []
     header = Table(
         [[
-            [p(getattr(settings, "COMPANY_NAME", "NewCompany"), heading), p("Payroll advice generated from approved attendance and payroll records", small)],
+            [p(getattr(settings, "COMPANY_NAME", "SECURE360"), heading), p("Payroll advice generated from approved attendance and payroll records", small)],
             [p("PAYSLIP", title), p(f"{salary.period_start_date} to {salary.period_end_date}", small)],
         ]],
         colWidths=[125 * mm, 50 * mm],
@@ -1329,7 +1329,7 @@ def invoice_document(request, pk):
     balance_due = invoice.total_amount - amount_paid
     context = {
         "title": invoice.invoice_number or invoice.generate_invoice_number(),
-        "company_name": getattr(settings, "COMPANY_NAME", "NewCompany"),
+        "company_name": getattr(settings, "COMPANY_NAME", "SECURE360"),
         "invoice": invoice,
         "client": invoice.client,
         "contract": invoice.contract,
@@ -1378,7 +1378,7 @@ def purchase_order_lpo_report(request, pk):
     )
     context = {
         "title": purchase_order.po_number or purchase_order.generate_po_number(),
-        "company_name": getattr(settings, "COMPANY_NAME", "NewCompany"),
+        "company_name": getattr(settings, "COMPANY_NAME", "SECURE360"),
         "purchase_order": purchase_order,
         "supplier": purchase_order.supplier,
         "requisition": purchase_order.requisition,
@@ -1417,7 +1417,7 @@ def payment_document_context(payment):
     balance_before = invoice.total_amount - prior_paid
     balance_after = invoice.total_amount - total_paid_to_date
     return {
-        "company_name": getattr(settings, "COMPANY_NAME", "NewCompany"),
+        "company_name": getattr(settings, "COMPANY_NAME", "SECURE360"),
         "payment": payment,
         "invoice": invoice,
         "client": invoice.client,

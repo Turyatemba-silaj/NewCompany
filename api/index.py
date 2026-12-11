@@ -1,7 +1,7 @@
 import os
 import traceback
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "NewCompany.settings")
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "secure360.settings")
 
 try:
     from django.conf import settings
@@ -14,7 +14,7 @@ try:
             django.setup()
             call_command("migrate", interactive=False, verbosity=1)
 
-    from NewCompany.wsgi import application
+    from secure360.wsgi import application
 except Exception as exc:
     startup_error = f"{exc.__class__.__name__}: {exc}"
     startup_traceback = traceback.format_exc()

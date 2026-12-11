@@ -1,5 +1,5 @@
 """
-WSGI config for NewCompany project.
+WSGI config for SECURE360 project.
 
 It exposes the WSGI callable as a module-level variable named ``application``.
 
@@ -11,6 +11,6 @@ import os
 
 from django.core.wsgi import get_wsgi_application
 
-os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'NewCompany.settings')
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'secure360.settings')
 
 application = get_wsgi_application()

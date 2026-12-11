@@ -4457,7 +4457,7 @@ class PublicWebsiteTests(TestCase):
         dashboard_response = self.client.get("/dashboard/")
 
         self.assertEqual(home_response.status_code, 200)
-        self.assertContains(home_response, "NewCompany")
+        self.assertContains(home_response, "SECURE360")
         self.assertContains(home_response, "Recruitment Drive")
         self.assertContains(home_response, "New guard roles open")
         self.assertContains(home_response, "Community Safety Day")
