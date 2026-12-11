@@ -1,4 +1,4 @@
-﻿from django.db import models
+from django.db import models
 
 
 class Organization(models.Model):
@@ -195,3 +195,144 @@ class EmployeeAssignment(models.Model):
             f"{self.branch} - "
             f"{self.department}"
         )
+
+class UserScopeGrant(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="enterprise_scope_grants"
+    )
+
+    role = models.ForeignKey(
+        "auth.Group",
+        on_delete=models.PROTECT,
+        related_name="enterprise_scope_grants"
+    )
+
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.PROTECT,
+        related_name="access_grants"
+    )
+
+    branch = models.ForeignKey(
+        Branch,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="access_grants"
+    )
+
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="access_grants"
+    )
+
+    valid_from = models.DateTimeField()
+    valid_until = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    granted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="enterprise_grants_issued"
+    )
+
+    grant_reason = models.TextField()
+
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="enterprise_grants_revoked"
+    )
+
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revocation_reason = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+        indexes = [
+            models.Index(fields=["user", "is_active"]),
+            models.Index(fields=["organization", "is_active"]),
+            models.Index(fields=["branch", "is_active"]),
+            models.Index(fields=["department", "is_active"]),
+        ]
+
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(valid_until__isnull=True) |
+                    Q(valid_until__gt=F("valid_from"))
+                ),
+                name="enterprise_valid_scope_period"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        is_active=True,
+                        revoked_at__isnull=True,
+                        revoked_by__isnull=True
+                    ) |
+                    Q(
+                        is_active=False,
+                        revoked_at__isnull=False,
+                        revoked_by__isnull=False
+                    )
+                ),
+                name="enterprise_scope_revocation_state"
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+
+        if self.branch_id and self.organization_id:
+            if self.branch.organization_id != self.organization_id:
+                raise ValidationError(
+                    "Branch must belong to the selected organization."
+                )
+
+        if self.department_id and self.organization_id:
+            if self.department.organization_id != self.organization_id:
+                raise ValidationError(
+                    "Department must belong to the selected organization."
+                )
+
+        if self.valid_from and self.valid_until:
+            if self.valid_until <= self.valid_from:
+                raise ValidationError(
+                    "Expiry must follow the start date."
+                )
+
+        if not (self.grant_reason or "").strip():
+            raise ValidationError(
+                "An access grant reason is required."
+            )
+
+        if self.is_active:
+            if self.revoked_by_id or self.revoked_at:
+                raise ValidationError(
+                    "Active grants cannot contain revocation details."
+                )
+        else:
+            if not self.revoked_by_id or not self.revoked_at:
+                raise ValidationError(
+                    "Revocation requires an actor and timestamp."
+                )
+
+            if not (self.revocation_reason or "").strip():
+                raise ValidationError(
+                    "A revocation reason is required."
+                )
+
+    def __str__(self):
+        return f"{self.user} - {self.role} - {self.organization}"
