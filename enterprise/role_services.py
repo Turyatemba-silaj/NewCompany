@@ -21,6 +21,10 @@ PROTECTED_MODELS = {
     "accesschangelog",
     "auditlog",
     "workflowaction",
+    "workflowpolicy",
+    "workflowstage",
+    "workflowtransition",
+    "workflowinstance",
 }
 
 
