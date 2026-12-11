@@ -881,3 +881,390 @@ class WorkflowTransition(models.Model):
                     "Rejection and cancellation "
                     "require decision comments."
                 )
+
+# SECURE360 BUSINESS WORKFLOW INSTANCES
+
+class WorkflowInstance(models.Model):
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "Active"
+        COMPLETED = "completed", "Completed"
+        REJECTED = "rejected", "Rejected"
+        CANCELLED = "cancelled", "Cancelled"
+
+    policy = models.ForeignKey(
+        WorkflowPolicy,
+        on_delete=models.PROTECT,
+        related_name="instances"
+    )
+
+    content_type = models.ForeignKey(
+        "contenttypes.ContentType",
+        on_delete=models.PROTECT,
+        related_name="enterprise_workflow_instances"
+    )
+
+    object_id = models.PositiveBigIntegerField()
+
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.PROTECT,
+        related_name="workflow_instances"
+    )
+
+    branch = models.ForeignKey(
+        Branch,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="workflow_instances"
+    )
+
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="workflow_instances"
+    )
+
+    current_stage = models.ForeignKey(
+        WorkflowStage,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="current_instances"
+    )
+
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="business_workflows_requested"
+    )
+
+    subject_employee = models.ForeignKey(
+        "webroaster.Employee",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="business_workflows"
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.ACTIVE
+    )
+
+    revision = models.PositiveBigIntegerField(
+        default=1
+    )
+
+    stage_entered_at = models.DateTimeField()
+
+    completed_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True
+    )
+
+    class Meta:
+
+        ordering = ["-created_at", "-pk"]
+
+        constraints = [
+
+            models.UniqueConstraint(
+                fields=["content_type", "object_id"],
+                name="enterprise_unique_workflow_object"
+            ),
+
+            models.CheckConstraint(
+                condition=Q(object_id__gte=1),
+                name="enterprise_workflow_object_positive"
+            ),
+
+            models.CheckConstraint(
+                condition=Q(revision__gte=1),
+                name="enterprise_workflow_revision_positive"
+            ),
+
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        status="active",
+                        current_stage__isnull=False,
+                        completed_at__isnull=True
+                    )
+                    | Q(
+                        status__in=[
+                            "completed",
+                            "rejected",
+                            "cancelled"
+                        ],
+                        current_stage__isnull=True,
+                        completed_at__isnull=False
+                    )
+                ),
+                name="enterprise_instance_status_valid"
+            ),
+
+            models.CheckConstraint(
+                condition=(
+                    Q(completed_at__isnull=True)
+                    | Q(
+                        completed_at__gte=F(
+                            "stage_entered_at"
+                        )
+                    )
+                ),
+                name="enterprise_instance_completion_valid"
+            ),
+        ]
+
+        indexes = [
+
+            models.Index(
+                fields=["organization", "status"]
+            ),
+
+            models.Index(
+                fields=["branch", "status"]
+            ),
+
+            models.Index(
+                fields=["department", "status"]
+            ),
+
+            models.Index(
+                fields=["current_stage", "status"]
+            ),
+
+            models.Index(
+                fields=["requested_by", "status"]
+            ),
+
+            models.Index(
+                fields=["status", "stage_entered_at"]
+            ),
+        ]
+
+    def __str__(self):
+
+        return (
+            f"{self.policy.code} - "
+            f"{self.object_id} - {self.status}"
+        )
+
+    def clean(self):
+
+        super().clean()
+
+        if self.policy_id:
+
+            if (
+                self.policy.organization_id
+                != self.organization_id
+            ):
+                raise ValidationError(
+                    "Workflow policy and instance "
+                    "must belong to the same organization."
+                )
+
+            if (
+                self.policy.target_model_id
+                != self.content_type_id
+            ):
+                raise ValidationError(
+                    "Business record type does not "
+                    "match the workflow policy."
+                )
+
+            if self._state.adding:
+
+                if self.policy.status != "published":
+
+                    raise ValidationError(
+                        "New workflow instances require "
+                        "a published policy."
+                    )
+
+            elif self.policy.status not in (
+                "published", "retired"
+            ):
+
+                raise ValidationError(
+                    "Invalid workflow policy status."
+                )
+
+        if self._state.adding:
+
+            if self.status != "active":
+
+                raise ValidationError(
+                    "New workflow instances must be active."
+                )
+
+            if self.revision != 1:
+
+                raise ValidationError(
+                    "New workflows must start at revision one."
+                )
+
+            if self.policy_id and self.current_stage_id:
+
+                first_stage = (
+                    self.policy.stages
+                    .order_by("sequence")
+                    .first()
+                )
+
+                if (
+                    first_stage is None
+                    or first_stage.pk != self.current_stage_id
+                ):
+
+                    raise ValidationError(
+                        "New workflows must start "
+                        "at the initial stage."
+                    )
+
+        if self.current_stage_id and self.policy_id:
+
+            if (
+                self.current_stage.policy_id
+                != self.policy_id
+            ):
+
+                raise ValidationError(
+                    "Current stage must belong "
+                    "to the assigned workflow policy."
+                )
+
+        if self.branch_id:
+
+            if (
+                self.branch.organization_id
+                != self.organization_id
+            ):
+
+                raise ValidationError(
+                    "Branch belongs to another organization."
+                )
+
+        if self.department_id:
+
+            if (
+                self.department.organization_id
+                != self.organization_id
+            ):
+
+                raise ValidationError(
+                    "Department belongs to another organization."
+                )
+
+        if self._state.adding:
+
+            if self.organization_id:
+
+                if not self.organization.is_active:
+
+                    raise ValidationError(
+                        "Organization is inactive."
+                    )
+
+            if self.branch_id and not self.branch.is_active:
+
+                raise ValidationError(
+                    "Branch is inactive."
+                )
+
+            if (
+                self.department_id
+                and not self.department.is_active
+            ):
+
+                raise ValidationError(
+                    "Department is inactive."
+                )
+
+            if (
+                self.requested_by_id
+                and not self.requested_by.is_active
+            ):
+
+                raise ValidationError(
+                    "Requesting user is inactive."
+                )
+
+        if self.content_type_id and self.object_id:
+
+            model = self.content_type.model_class()
+
+            if model is None:
+
+                raise ValidationError(
+                    "Business record model is unavailable."
+                )
+
+            if not model._base_manager.filter(
+                pk=self.object_id
+            ).exists():
+
+                raise ValidationError(
+                    "Referenced business record does not exist."
+                )
+
+        if self.pk:
+
+            previous = (
+                WorkflowInstance.objects
+                .filter(pk=self.pk)
+                .first()
+            )
+
+            if previous:
+
+                immutable_fields = (
+                    "policy_id",
+                    "content_type_id",
+                    "object_id",
+                    "organization_id",
+                    "branch_id",
+                    "department_id",
+                    "requested_by_id",
+                    "subject_employee_id",
+                )
+
+                for field in immutable_fields:
+
+                    if (
+                        getattr(previous, field)
+                        != getattr(self, field)
+                    ):
+
+                        raise ValidationError(
+                            "Workflow identity and original "
+                            "scope cannot be changed."
+                        )
+
+                if previous.status != "active":
+
+                    raise ValidationError(
+                        "Closed workflow instances "
+                        "cannot be modified."
+                    )
+
+                if self.revision != previous.revision + 1:
+
+                    raise ValidationError(
+                        "Workflow revision must increase "
+                        "by exactly one."
+                    )
