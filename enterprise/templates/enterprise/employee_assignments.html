@@ -1,0 +1,236 @@
+﻿{% extends "webroaster/base.html" %}
+
+{% block title %}Employee Assignments | SECURE360{% endblock %}
+
+{% block content %}
+
+<div class="container-fluid py-4">
+
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2>Employee Assignments & Transfers</h2>
+            <p class="text-muted">
+                Manage organizational assignments and transfer history.
+            </p>
+        </div>
+
+        <a href="{% url 'enterprise:dashboard' %}"
+           class="btn btn-outline-primary">
+            Enterprise Overview
+        </a>
+    </div>
+
+    {% for message in messages %}
+        <div class="alert alert-info">{{ message }}</div>
+    {% endfor %}
+
+    <div class="row g-3 mb-4">
+
+        <div class="col-md-4">
+            <div class="card card-body">
+                <span class="text-muted">Total Employees</span>
+                <h2>{{ employee_count }}</h2>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="card card-body">
+                <span class="text-muted">Assigned Employees</span>
+                <h2 class="text-success">{{ assigned_count }}</h2>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="card card-body">
+                <span class="text-muted">Unassigned Employees</span>
+                <h2 class="text-warning">{{ unassigned_count }}</h2>
+            </div>
+        </div>
+
+    </div>
+
+    <div class="card shadow-sm mb-4">
+
+        <div class="card-header">
+            <h4 class="mb-0">New Assignment or Transfer</h4>
+        </div>
+
+        <div class="card-body">
+
+            <form method="post">
+
+                {% csrf_token %}
+
+                {% if form.non_field_errors %}
+                    <div class="alert alert-danger">
+                        {{ form.non_field_errors }}
+                    </div>
+                {% endif %}
+
+                <div class="row g-3">
+
+                    {% for field in form %}
+
+                        <div class="{% if field.name == 'reason' %}col-12{% else %}col-md-6{% endif %}">
+
+                            <label class="form-label fw-bold"
+                                   for="{{ field.id_for_label }}">
+                                {{ field.label }}
+                            </label>
+
+                            {{ field }}
+
+                            {% for error in field.errors %}
+                                <div class="text-danger">
+                                    {{ error }}
+                                </div>
+                            {% endfor %}
+
+                        </div>
+
+                    {% endfor %}
+
+                </div>
+
+                <button type="submit"
+                        class="btn btn-primary mt-4">
+                    Save Assignment / Transfer
+                </button>
+
+            </form>
+
+        </div>
+    </div>
+
+    <div class="card shadow-sm">
+
+        <div class="card-header">
+            <h4 class="mb-0">Assignment History</h4>
+        </div>
+
+        <div class="card-body">
+
+            <form method="get" class="row g-2 mb-3">
+
+                <div class="col-md-6">
+                    <input type="search"
+                           name="q"
+                           value="{{ search }}"
+                           class="form-control"
+                           placeholder="Search employee, branch or department">
+                </div>
+
+                <div class="col-md-3">
+                    <select name="status" class="form-select">
+                        <option value="">All assignments</option>
+                        <option value="current"
+                            {% if status == "current" %}selected{% endif %}>
+                            Current
+                        </option>
+                        <option value="historical"
+                            {% if status == "historical" %}selected{% endif %}>
+                            Historical
+                        </option>
+                    </select>
+                </div>
+
+                <div class="col-md-3">
+                    <button class="btn btn-primary">
+                        Search
+                    </button>
+                    <a href="{% url 'enterprise:employee_assignments' %}"
+                       class="btn btn-outline-secondary">
+                        Reset
+                    </a>
+                </div>
+
+            </form>
+
+            <div class="table-responsive">
+
+                <table class="table table-hover">
+
+                    <thead>
+                        <tr>
+                            <th>Employee No.</th>
+                            <th>Employee</th>
+                            <th>Branch</th>
+                            <th>Department</th>
+                            <th>Start Date</th>
+                            <th>End Date</th>
+                            <th>Status</th>
+                            <th>Assigned By</th>
+                            <th>Reason</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+
+                        {% for record in page %}
+
+                            <tr>
+                                <td>{{ record.employee.employee_number }}</td>
+                                <td>{{ record.employee.first_name }} {{ record.employee.last_name }}</td>
+                                <td>{{ record.branch.name }}</td>
+                                <td>{{ record.department.name }}</td>
+                                <td>{{ record.start_date }}</td>
+                                <td>{{ record.end_date|default:"-" }}</td>
+                                <td>
+                                    {% if record.is_current %}
+                                        <span class="badge bg-success text-white">
+                                            Current
+                                        </span>
+                                    {% else %}
+                                        <span class="badge bg-secondary text-white">
+                                            Historical
+                                        </span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ record.assigned_by|default:"-" }}</td>
+                                <td>{{ record.assignment_reason }}</td>
+                            </tr>
+
+                        {% empty %}
+
+                            <tr>
+                                <td colspan="9" class="text-center text-muted py-4">
+                                    No employee assignments found.
+                                </td>
+                            </tr>
+
+                        {% endfor %}
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center">
+
+                {% if page.has_previous %}
+                    <a class="btn btn-outline-secondary"
+                       href="?page={{ page.previous_page_number }}&amp;q={{ search|urlencode }}&amp;status={{ status|urlencode }}">
+                        Previous
+                    </a>
+                {% endif %}
+
+                <span>
+                    Page {{ page.number }} of {{ page.paginator.num_pages }}
+                </span>
+
+                {% if page.has_next %}
+                    <a class="btn btn-outline-secondary"
+                       href="?page={{ page.next_page_number }}&amp;q={{ search|urlencode }}&amp;status={{ status|urlencode }}">
+                        Next
+                    </a>
+                {% endif %}
+
+            </div>
+
+        </div>
+    </div>
+
+</div>
+
+{% endblock %}

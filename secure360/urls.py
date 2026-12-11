@@ -22,6 +22,7 @@ from django.conf.urls.static import static
 from django.urls import include, path
 
 urlpatterns = [
+    path("enterprise/", include("enterprise.urls")),
     path("admin/", admin.site.urls),
     path("banking/", include("banking.urls")),
     path("", include("webroaster.urls")),

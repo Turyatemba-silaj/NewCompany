@@ -1,0 +1,162 @@
+﻿{% extends "webroaster/base.html" %}
+
+{% block content %}
+
+<div class="container-fluid py-4">
+
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold">{{ label }} Management</h2>
+            <p class="text-muted">SECURE360 Enterprise Management</p>
+        </div>
+
+        <a href="{% url 'enterprise:add' section %}"
+           class="btn btn-primary">
+            + Add {{ label }}
+        </a>
+    </div>
+
+    <div class="mb-3">
+        <a href="{% url 'enterprise:dashboard' %}"
+           class="btn btn-outline-secondary">
+            Enterprise Dashboard
+        </a>
+    </div>
+
+    {% for message in messages %}
+        <div class="alert alert-info">{{ message }}</div>
+    {% endfor %}
+
+    <div class="card shadow-sm mb-4">
+        <div class="card-body">
+
+            <form method="get" class="row g-3">
+
+                <div class="col-md-6">
+                    <input type="search"
+                           name="q"
+                           value="{{ search }}"
+                           class="form-control"
+                           placeholder="Search by name or code">
+                </div>
+
+                <div class="col-md-3">
+                    <select name="status" class="form-select">
+                        <option value="">All statuses</option>
+                        <option value="active"
+                            {% if status == "active" %}selected{% endif %}>
+                            Active
+                        </option>
+                        <option value="inactive"
+                            {% if status == "inactive" %}selected{% endif %}>
+                            Inactive
+                        </option>
+                    </select>
+                </div>
+
+                <div class="col-md-3">
+                    <button class="btn btn-primary" type="submit">
+                        Search
+                    </button>
+                    <a href="{% url 'enterprise:records' section %}"
+                       class="btn btn-outline-secondary">
+                        Reset
+                    </a>
+                </div>
+
+            </form>
+
+        </div>
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="card-header fw-bold">
+            {{ page.paginator.count }} Records
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+
+                <thead>
+                    <tr>
+                        <th>Code</th>
+                        <th>Name</th>
+                        {% if section != "organizations" %}
+                            <th>Organization</th>
+                        {% endif %}
+                        {% if section == "branches" %}
+                            <th>Region</th>
+                        {% endif %}
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for record in page %}
+                    <tr>
+                        <td>{{ record.code }}</td>
+                        <td>{{ record.name }}</td>
+
+                        {% if section != "organizations" %}
+                            <td>{{ record.organization }}</td>
+                        {% endif %}
+
+                        {% if section == "branches" %}
+                            <td>{{ record.region|default:"Unassigned" }}</td>
+                        {% endif %}
+
+                        <td>
+                            {% if record.is_active %}
+                                <span class="badge bg-success">Active</span>
+                            {% else %}
+                                <span class="badge bg-secondary">Inactive</span>
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            <a href="{% url 'enterprise:edit' section record.pk %}"
+                               class="btn btn-sm btn-outline-primary">
+                                View / Edit
+                            </a>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="6" class="text-center py-4">
+                            No records found.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+
+            </table>
+        </div>
+
+        <div class="card-footer d-flex justify-content-between">
+
+            {% if page.has_previous %}
+                <a href="?page={{ page.previous_page_number }}&q={{ search|urlencode }}&status={{ status|urlencode }}"
+                   class="btn btn-sm btn-outline-primary">
+                    Previous
+                </a>
+            {% endif %}
+
+            <span>
+                Page {{ page.number }} of {{ page.paginator.num_pages }}
+            </span>
+
+            {% if page.has_next %}
+                <a href="?page={{ page.next_page_number }}&q={{ search|urlencode }}&status={{ status|urlencode }}"
+                   class="btn btn-sm btn-outline-primary">
+                    Next
+                </a>
+            {% endif %}
+
+        </div>
+
+    </div>
+
+</div>
+
+{% endblock %}

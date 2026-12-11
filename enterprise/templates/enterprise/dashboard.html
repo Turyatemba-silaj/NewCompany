@@ -1,0 +1,211 @@
+{% extends "webroaster/base.html" %}
+
+{% block content %}
+
+<div class="container-fluid py-4">
+
+<!-- Enterprise management navigation -->
+<div class="d-flex flex-wrap gap-2 mb-4">
+
+    <a href="{% url 'enterprise:records' 'organizations' %}"
+       class="btn btn-primary">
+        Manage Organizations
+    </a>
+
+    <a href="{% url 'enterprise:records' 'branches' %}"
+       class="btn btn-primary">
+        Manage Branches
+    </a>
+
+    <a href="{% url 'enterprise:records' 'departments' %}"
+       class="btn btn-primary">
+        Manage Departments
+    </a>
+
+</div>
+
+
+    <div class="mb-4">
+        <h2 class="fw-bold">Enterprise Management</h2>
+        <p class="text-muted">
+            SECURE360 organizational management and oversight
+        </p>
+    </div>
+
+    <div class="row g-3 mb-4">
+
+        <div class="col-md-3">
+            <div class="card shadow-sm border-0 h-100">
+                <div class="card-body">
+                    <div class="text-muted">Organizations</div>
+                    <h2>{{ organization_count }}</h2>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-3">
+            <div class="card shadow-sm border-0 h-100">
+                <div class="card-body">
+                    <div class="text-muted">Branches</div>
+                    <h2>{{ branch_count }}</h2>
+                    <small class="text-success">
+                        {{ active_branch_count }} active
+                    </small>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-3">
+            <div class="card shadow-sm border-0 h-100">
+                <div class="card-body">
+                    <div class="text-muted">Departments</div>
+                    <h2>{{ department_count }}</h2>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-3">
+            <div class="card shadow-sm border-0 h-100">
+                <div class="card-body">
+                    <div class="text-muted">Employees</div>
+                    <h2>{{ employee_count }}</h2>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-3">
+            <div class="card shadow-sm border-0 h-100">
+                <div class="card-body">
+                    <div class="text-muted">Regions</div>
+                    <h2>{{ region_count }}</h2>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-3">
+            <div class="card shadow-sm border-0 h-100">
+                <div class="card-body">
+                    <div class="text-muted">Client Sites</div>
+                    <h2>{{ site_count }}</h2>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <div class="card shadow-sm mb-4">
+
+        <div class="card-header fw-bold">
+            Organizations
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover mb-0">
+                <thead>
+                    <tr>
+                        <th>Code</th>
+                        <th>Organization</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for organization in organizations %}
+                    <tr>
+                        <td>{{ organization.code }}</td>
+                        <td>{{ organization.name }}</td>
+                        <td>
+                            {% if organization.is_active %}
+                            <span class="badge bg-success">Active</span>
+                            {% else %}
+                            <span class="badge bg-secondary">Inactive</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="3">
+                            No organizations configured.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+    </div>
+
+    <div class="card shadow-sm mb-4">
+
+        <div class="card-header fw-bold">
+            Branches
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover mb-0">
+                <thead>
+                    <tr>
+                        <th>Code</th>
+                        <th>Branch</th>
+                        <th>Region</th>
+                        <th>Organization</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for branch in branches %}
+                    <tr>
+                        <td>{{ branch.code }}</td>
+                        <td>{{ branch.name }}</td>
+                        <td>{{ branch.region|default:"Not assigned" }}</td>
+                        <td>{{ branch.organization }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="4">
+                            No branches configured.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+    </div>
+
+    <div class="card shadow-sm mb-4">
+
+        <div class="card-header fw-bold">
+            Departments
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover mb-0">
+                <thead>
+                    <tr>
+                        <th>Code</th>
+                        <th>Department</th>
+                        <th>Organization</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for department in departments %}
+                    <tr>
+                        <td>{{ department.code }}</td>
+                        <td>{{ department.name }}</td>
+                        <td>{{ department.organization }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="3">
+                            No departments configured.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+    </div>
+
+</div>
+
+{% endblock %}

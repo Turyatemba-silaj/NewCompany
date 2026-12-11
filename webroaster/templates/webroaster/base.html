@@ -1824,7 +1824,64 @@
                             <i class="bi bi-people" aria-hidden="true"></i><span>HR Reports</span>
                         </a>
                     {% endif %}
-                    {% banking_visible request.user as show_banking %}
+
+<!-- SECURE360 ENTERPRISE NAVIGATION -->
+
+{% if request.user.is_superuser %}
+
+<details class="nav-group"
+    {% if request.resolver_match.namespace == 'enterprise' %}open{% endif %}>
+
+    <summary>
+        <span class="nav-heading">
+            Enterprise Management
+        </span>
+    </summary>
+
+    <div class="nav-group-items">
+
+        <a class="nav-link {% if request.resolver_match.namespace == 'enterprise' and request.resolver_match.url_name == 'dashboard' %}active{% endif %}"
+           href="{% url 'enterprise:dashboard' %}">
+            <i class="bi bi-speedometer2" aria-hidden="true"></i>
+            <span>Enterprise Overview</span>
+        </a>
+
+        <a class="nav-link {% if request.resolver_match.namespace == 'enterprise' and request.resolver_match.kwargs.section == 'organizations' %}active{% endif %}"
+           href="{% url 'enterprise:records' 'organizations' %}">
+            <i class="bi bi-building" aria-hidden="true"></i>
+            <span>Organizations</span>
+        </a>
+
+        <a class="nav-link {% if request.resolver_match.namespace == 'enterprise' and request.resolver_match.kwargs.section == 'branches' %}active{% endif %}"
+           href="{% url 'enterprise:records' 'branches' %}">
+            <i class="bi bi-diagram-3" aria-hidden="true"></i>
+            <span>Branches</span>
+        </a>
+
+        <a class="nav-link {% if request.resolver_match.namespace == 'enterprise' and request.resolver_match.kwargs.section == 'departments' %}active{% endif %}"
+           href="{% url 'enterprise:records' 'departments' %}">
+            <i class="bi bi-grid" aria-hidden="true"></i>
+            <span>Departments</span>
+        </a>
+
+
+<!-- SECURE360 EMPLOYEE ASSIGNMENTS -->
+<a class="nav-link {% if request.resolver_match.namespace == 'enterprise' and request.resolver_match.url_name == 'employee_assignments' %}active{% endif %}"
+   href="{% url 'enterprise:employee_assignments' %}">
+    <i class="bi bi-person-lines-fill" aria-hidden="true"></i>
+    <span>Employee Assignments</span>
+</a>
+
+</div>
+
+</details>
+
+{% endif %}
+
+<!-- END SECURE360 ENTERPRISE NAVIGATION -->
+
+
+{% banking_visible request.user as show_banking %}
                     {% if show_banking %}
                         <a class="nav-link {% if request.resolver_match.namespace == 'banking' %}active{% endif %}" href="{% url 'banking:index' %}">
                             <i class="bi bi-bank" aria-hidden="true"></i><span>Banking &amp; Reconciliation</span>
