@@ -644,3 +644,240 @@ class WorkflowStage(models.Model):
             raise ValidationError(
                 "Workflow stage name is required."
             )
+
+# SECURE360 BUSINESS WORKFLOW TRANSITIONS
+
+class WorkflowTransition(models.Model):
+
+    class Outcome(models.TextChoices):
+        CONTINUE = "continue", "Continue Workflow"
+        COMPLETED = "completed", "Completed"
+        REJECTED = "rejected", "Rejected"
+        CANCELLED = "cancelled", "Cancelled"
+
+    policy = models.ForeignKey(
+        WorkflowPolicy,
+        on_delete=models.PROTECT,
+        related_name="transitions"
+    )
+
+    from_stage = models.ForeignKey(
+        WorkflowStage,
+        on_delete=models.PROTECT,
+        related_name="outgoing_transitions"
+    )
+
+    to_stage = models.ForeignKey(
+        WorkflowStage,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="incoming_transitions"
+    )
+
+    action = models.SlugField(
+        max_length=80
+    )
+
+    label = models.CharField(
+        max_length=150
+    )
+
+    description = models.TextField(
+        blank=True
+    )
+
+    outcome = models.CharField(
+        max_length=20,
+        choices=Outcome.choices,
+        default=Outcome.CONTINUE
+    )
+
+    require_comments = models.BooleanField(
+        default=False
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True
+    )
+
+    class Meta:
+
+        ordering = [
+            "policy",
+            "from_stage",
+            "action"
+        ]
+
+        constraints = [
+
+            models.UniqueConstraint(
+                fields=[
+                    "policy",
+                    "from_stage",
+                    "action"
+                ],
+                name="enterprise_unique_workflow_action"
+            ),
+
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        outcome="continue",
+                        to_stage__isnull=False
+                    )
+                    | Q(
+                        outcome__in=[
+                            "completed",
+                            "rejected",
+                            "cancelled"
+                        ],
+                        to_stage__isnull=True
+                    )
+                ),
+                name="enterprise_transition_destination_valid"
+            ),
+
+            models.CheckConstraint(
+                condition=(
+                    Q(to_stage__isnull=True)
+                    | ~Q(to_stage=F("from_stage"))
+                ),
+                name="enterprise_transition_no_self_loop"
+            ),
+
+            models.CheckConstraint(
+                condition=(
+                    ~Q(outcome__in=["rejected", "cancelled"])
+                    | Q(require_comments=True)
+                ),
+                name="enterprise_transition_reason_required"
+            ),
+        ]
+
+        indexes = [
+
+            models.Index(
+                fields=[
+                    "policy",
+                    "from_stage"
+                ]
+            ),
+        ]
+
+    def __str__(self):
+
+        return (
+            f"{self.policy.code}: "
+            f"{self.from_stage.code} - {self.action}"
+        )
+
+    def clean(self):
+
+        super().clean()
+
+        if not self.label.strip():
+
+            raise ValidationError(
+                "Transition label is required."
+            )
+
+        if self.policy_id:
+
+            if self.policy.status != "draft":
+
+                raise ValidationError(
+                    "Only draft workflow transitions "
+                    "may be configured."
+                )
+
+        if self.pk:
+
+            previous = (
+                WorkflowTransition.objects
+                .filter(pk=self.pk)
+                .select_related("policy")
+                .first()
+            )
+
+            if previous:
+
+                if previous.policy.status != "draft":
+
+                    raise ValidationError(
+                        "Published or retired workflow "
+                        "transitions cannot be modified."
+                    )
+
+                if previous.policy_id != self.policy_id:
+
+                    raise ValidationError(
+                        "A transition cannot be moved "
+                        "to another workflow policy."
+                    )
+
+        if self.policy_id and self.from_stage_id:
+
+            if self.from_stage.policy_id != self.policy_id:
+
+                raise ValidationError(
+                    "Source stage must belong to "
+                    "the same workflow policy."
+                )
+
+        if self.policy_id and self.to_stage_id:
+
+            if self.to_stage.policy_id != self.policy_id:
+
+                raise ValidationError(
+                    "Destination stage must belong to "
+                    "the same workflow policy."
+                )
+
+        if self.from_stage_id and self.to_stage_id:
+
+            if self.from_stage_id == self.to_stage_id:
+
+                raise ValidationError(
+                    "A transition cannot return "
+                    "to the same stage."
+                )
+
+            if (
+                self.to_stage.sequence
+                <= self.from_stage.sequence
+            ):
+
+                raise ValidationError(
+                    "Destination stage must follow "
+                    "the source stage."
+                )
+
+        if self.outcome == "continue":
+
+            if not self.to_stage_id:
+
+                raise ValidationError(
+                    "Continuing transitions require "
+                    "a destination stage."
+                )
+
+        elif self.to_stage_id:
+
+            raise ValidationError(
+                "Terminal transitions cannot have "
+                "a destination stage."
+            )
+
+        if self.outcome in ("rejected", "cancelled"):
+
+            if not self.require_comments:
+
+                raise ValidationError(
+                    "Rejection and cancellation "
+                    "require decision comments."
+                )
