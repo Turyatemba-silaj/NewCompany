@@ -388,3 +388,259 @@ class EnterpriseRole(models.Model):
 
     def __str__(self):
         return self.display_name
+
+# SECURE360 CENTRAL BUSINESS WORKFLOW FOUNDATION
+
+class WorkflowPolicy(models.Model):
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        PUBLISHED = "published", "Published"
+        RETIRED = "retired", "Retired"
+
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.PROTECT,
+        related_name="workflow_policies"
+    )
+
+    code = models.SlugField(max_length=80)
+
+    name = models.CharField(max_length=200)
+
+    description = models.TextField(blank=True)
+
+    version = models.PositiveIntegerField(default=1)
+
+    target_model = models.ForeignKey(
+        "contenttypes.ContentType",
+        on_delete=models.PROTECT,
+        related_name="enterprise_workflow_policies"
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.DRAFT
+    )
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="workflow_policies_created"
+    )
+
+    published_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="workflow_policies_published"
+    )
+
+    published_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True
+    )
+
+    class Meta:
+
+        ordering = ["organization", "code", "-version"]
+
+        verbose_name_plural = "Workflow policies"
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "code", "version"],
+                name="enterprise_unique_workflow_version"
+            ),
+            models.CheckConstraint(
+                condition=Q(version__gte=1),
+                name="enterprise_workflow_version_positive"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        status="draft",
+                        published_at__isnull=True,
+                        published_by__isnull=True
+                    )
+                    | Q(
+                        status__in=["published", "retired"],
+                        published_at__isnull=False,
+                        published_by__isnull=False
+                    )
+                ),
+                name="enterprise_workflow_publication_valid"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "code"],
+                condition=Q(status="published"),
+                name="enterprise_one_published_workflow"
+            ),
+        ]
+
+        indexes = [
+            models.Index(
+                fields=["organization", "status"]
+            ),
+            models.Index(
+                fields=["target_model", "status"]
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.name} (v{self.version})"
+
+    def clean(self):
+
+        super().clean()
+
+        if self.target_model_id:
+            if self.target_model.app_label not in (
+                "webroaster", "banking", "enterprise"
+            ):
+                raise ValidationError(
+                    "Unsupported workflow target application."
+                )
+
+        if not self.name.strip():
+            raise ValidationError(
+                "Workflow name is required."
+            )
+
+
+class WorkflowStage(models.Model):
+
+    policy = models.ForeignKey(
+        WorkflowPolicy,
+        on_delete=models.PROTECT,
+        related_name="stages"
+    )
+
+    code = models.SlugField(max_length=80)
+
+    name = models.CharField(max_length=150)
+
+    sequence = models.PositiveIntegerField()
+
+    description = models.TextField(blank=True)
+
+    responsible_role = models.ForeignKey(
+        EnterpriseRole,
+        on_delete=models.PROTECT,
+        related_name="workflow_stages"
+    )
+
+    required_permission = models.ForeignKey(
+        "auth.Permission",
+        on_delete=models.PROTECT,
+        related_name="enterprise_workflow_stages"
+    )
+
+    prevent_self_approval = models.BooleanField(
+        default=True
+    )
+
+    require_distinct_actor = models.BooleanField(
+        default=True
+    )
+
+    require_comments = models.BooleanField(
+        default=False
+    )
+
+    deadline_hours = models.PositiveIntegerField(
+        null=True,
+        blank=True
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True
+    )
+
+    class Meta:
+
+        ordering = ["policy", "sequence"]
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["policy", "code"],
+                name="enterprise_unique_stage_code"
+            ),
+            models.UniqueConstraint(
+                fields=["policy", "sequence"],
+                name="enterprise_unique_stage_sequence"
+            ),
+            models.CheckConstraint(
+                condition=Q(sequence__gte=1),
+                name="enterprise_stage_sequence_positive"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(deadline_hours__isnull=True)
+                    | Q(deadline_hours__gte=1)
+                ),
+                name="enterprise_stage_deadline_positive"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.policy.code}: {self.name}"
+
+    def clean(self):
+
+        super().clean()
+
+        if self.policy_id:
+
+            if self.policy.status != "draft":
+                raise ValidationError(
+                    "Only draft workflow stages may be configured."
+                )
+
+        if self.required_permission_id:
+
+            from enterprise.role_services import (
+                available_role_permissions
+            )
+
+            if not available_role_permissions().filter(
+                pk=self.required_permission_id
+            ).exists():
+
+                raise ValidationError(
+                    "Permission is not available for workflow use."
+                )
+
+        if (
+            self.responsible_role_id
+            and self.required_permission_id
+        ):
+
+            if not self.responsible_role.permissions.filter(
+                pk=self.required_permission_id
+            ).exists():
+
+                raise ValidationError(
+                    "The responsible role must contain "
+                    "the required permission."
+                )
+
+        if not self.name.strip():
+
+            raise ValidationError(
+                "Workflow stage name is required."
+            )
