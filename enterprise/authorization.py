@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
+from django.db.models.functions import Now
+from enterprise.role_services import available_role_permissions
 from django.utils import timezone
 
 from enterprise.models import (
@@ -127,7 +129,19 @@ def authorize(
         ).exists():
             return deny("INVALID_OR_INACTIVE_DEPARTMENT")
 
-    now = timezone.now()
+    permission_ids = list(
+        available_role_permissions().filter(
+            content_type__app_label=app_label,
+            codename=codename,
+        ).values_list("pk", flat=True)[:2]
+    )
+
+    if len(permission_ids) != 1:
+        return deny(
+            "INVALID_PROTECTED_OR_AMBIGUOUS_PERMISSION"
+        )
+
+    permission_id = permission_ids[0]
 
     grants = UserScopeGrant.objects.filter(
         user_id=actor.pk,
@@ -137,14 +151,13 @@ def authorize(
         is_active=True,
         revoked_at__isnull=True,
         revoked_by__isnull=True,
-        valid_from__lte=now,
+        valid_from__lte=Now(),
         role__name__startswith="SECURE360 | ",
         role__enterprise_role__is_active=True,
-        role__enterprise_role__permissions__content_type__app_label=app_label,
-        role__enterprise_role__permissions__codename=codename
+        role__enterprise_role__permissions__pk=permission_id
     ).filter(
         Q(valid_until__isnull=True)
-        | Q(valid_until__gt=now)
+        | Q(valid_until__gt=Now())
     )
 
     grants = grants.filter(

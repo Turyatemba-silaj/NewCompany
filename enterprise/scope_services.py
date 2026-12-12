@@ -19,6 +19,14 @@ from enterprise.role_services import (
 )
 
 from webroaster.models import AccessChangeLog
+from django.contrib.auth.models import Permission
+
+from enterprise.separation_of_duties import (
+    permission_actions,
+    static_conflicts,
+    validate_role_permissions,
+    SeparationOfDutiesViolation,
+)
 
 
 def grant_snapshot(grant):
@@ -178,41 +186,45 @@ def overlapping_grants(
 
 def validate_conflicts(role, grants):
 
-    authorities = {
-        "verify_advance",
-        "approve_advance",
-        "pay_advance",
-    }
-
-    selected = set(
-        role.permissions.filter(
-            content_type__app_label="webroaster",
-            codename__in=authorities
-        ).values_list("codename", flat=True)
+    selected_permissions = list(
+        role.permissions.select_related("content_type")
     )
 
-    if len(selected) > 1:
-        raise ValidationError(
-            "Role contains conflicting advance authorities."
+    try:
+        validate_role_permissions(selected_permissions)
+    except SeparationOfDutiesViolation as exc:
+        raise ValidationError(str(exc)) from exc
+
+    selected_actions = permission_actions(
+        selected_permissions
+    )
+
+    existing_permission_ids = grants.values_list(
+        "role__enterprise_role__permissions__pk",
+        flat=True,
+    )
+
+    existing_permissions = Permission.objects.filter(
+        pk__in=existing_permission_ids
+    ).select_related("content_type")
+
+    existing_actions = permission_actions(
+        existing_permissions
+    )
+
+    conflicts = static_conflicts(
+        selected_actions | existing_actions
+    )
+
+    if conflicts:
+        details = "; ".join(
+            " / ".join(pair)
+            for pair in conflicts
         )
 
-    if not selected:
-        return
-
-    existing = set(
-        grants.filter(
-            role__enterprise_role__permissions__content_type__app_label="webroaster",
-            role__enterprise_role__permissions__codename__in=authorities
-        ).values_list(
-            "role__enterprise_role__permissions__codename",
-            flat=True
-        )
-    ) & authorities
-
-    if len(selected | existing) > 1:
         raise ValidationError(
-            "Conflicting salary advance authorities "
-            "within overlapping access scopes."
+            "Conflicting workflow authorities within "
+            "overlapping access scopes: " + details
         )
 
 

@@ -4,6 +4,10 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
 from enterprise.models import EnterpriseRole
+from enterprise.separation_of_duties import (
+    validate_role_permissions,
+    SeparationOfDutiesViolation,
+)
 from webroaster.models import AccessChangeLog
 
 
@@ -276,23 +280,35 @@ def configure_role_permissions(
             "One or more permissions are invalid or protected."
         )
 
-    codenames = {
-        (p.content_type.app_label, p.codename)
-        for p in permissions
-    }
-
-    advance_authorities = {
-        ("webroaster", "verify_advance"),
-        ("webroaster", "approve_advance"),
-        ("webroaster", "pay_advance"),
-    }
-
-    if len(codenames & advance_authorities) > 1:
-        raise ValidationError(
-            "Conflicting salary advance authorities."
-        )
+    try:
+        validate_role_permissions(permissions)
+    except SeparationOfDutiesViolation as exc:
+        raise ValidationError(str(exc)) from exc
 
     previous = role_snapshot(role)
+
+    from enterprise.models import UserScopeGrant
+    from django.db.models import Q
+    from django.utils import timezone
+
+    existing_ids = set(
+        role.permissions.values_list("pk", flat=True)
+    )
+
+    if existing_ids != requested_ids:
+        outstanding = UserScopeGrant.objects.filter(
+            role_id=role.group_id,
+            is_active=True,
+        ).filter(
+            Q(valid_until__isnull=True)
+            | Q(valid_until__gt=timezone.now())
+        )
+
+        if outstanding.exists():
+            raise ValidationError(
+                "Revoke outstanding access grants before "
+                "changing role permissions."
+            )
 
     role.permissions.set(permissions)
 
