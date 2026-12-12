@@ -1505,3 +1505,264 @@ class WorkflowExecutionRecord(models.Model):
         raise ValidationError(
             "Execution records cannot be deleted."
         )
+
+
+
+# SECURE360 VERIFIED EMPLOYEE IDENTITY FOUNDATION
+
+from django.conf import settings as identity_settings
+from django.core.exceptions import ValidationError as IdentityValidationError
+from django.db import models as identity_models
+
+
+class EmployeeIdentity(identity_models.Model):
+
+    employee = identity_models.OneToOneField(
+        "webroaster.Employee",
+        on_delete=identity_models.PROTECT,
+        related_name="enterprise_identity",
+    )
+
+    user = identity_models.OneToOneField(
+        identity_settings.AUTH_USER_MODEL,
+        on_delete=identity_models.PROTECT,
+        related_name="enterprise_employee_identity",
+    )
+
+    is_active = identity_models.BooleanField(
+        default=False,
+    )
+
+    verified_by = identity_models.ForeignKey(
+        identity_settings.AUTH_USER_MODEL,
+        on_delete=identity_models.PROTECT,
+        related_name="verified_employee_identities",
+        null=True,
+        blank=True,
+    )
+
+    verified_at = identity_models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    verification_reason = identity_models.TextField(
+        blank=True,
+    )
+
+    revoked_by = identity_models.ForeignKey(
+        identity_settings.AUTH_USER_MODEL,
+        on_delete=identity_models.PROTECT,
+        related_name="revoked_employee_identities",
+        null=True,
+        blank=True,
+    )
+
+    revoked_at = identity_models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    revocation_reason = identity_models.TextField(
+        blank=True,
+    )
+
+    created_at = identity_models.DateTimeField(
+        auto_now_add=True,
+    )
+
+    updated_at = identity_models.DateTimeField(
+        auto_now=True,
+    )
+
+    class Meta:
+
+        ordering = ["employee_id"]
+
+        default_permissions = ()
+
+        constraints = [
+
+            identity_models.CheckConstraint(
+                condition=(
+                    identity_models.Q(
+                        is_active=False
+                    )
+                    |
+                    identity_models.Q(
+                        is_active=True,
+                        verified_by__isnull=False,
+                        verified_at__isnull=False,
+                        revoked_by__isnull=True,
+                        revoked_at__isnull=True,
+                    )
+                ),
+                name="ent_identity_active_verified",
+            ),
+
+            identity_models.CheckConstraint(
+                condition=(
+                    identity_models.Q(
+                        verified_by__isnull=True,
+                        verified_at__isnull=True,
+                    )
+                    |
+                    identity_models.Q(
+                        verified_by__isnull=False,
+                        verified_at__isnull=False,
+                    )
+                ),
+                name="ent_identity_verification_pair",
+            ),
+
+            identity_models.CheckConstraint(
+                condition=(
+                    identity_models.Q(
+                        revoked_by__isnull=True,
+                        revoked_at__isnull=True,
+                    )
+                    |
+                    identity_models.Q(
+                        revoked_by__isnull=False,
+                        revoked_at__isnull=False,
+                        is_active=False,
+                        verified_at__isnull=False,
+                    )
+                ),
+                name="ent_identity_revocation_pair",
+            ),
+
+            identity_models.CheckConstraint(
+                condition=(
+                    identity_models.Q(
+                        verified_by__isnull=True
+                    )
+                    |
+                    ~identity_models.Q(
+                        verified_by=identity_models.F(
+                            "user"
+                        )
+                    )
+                ),
+                name="ent_identity_no_self_verify",
+            ),
+
+            identity_models.CheckConstraint(
+                condition=(
+                    identity_models.Q(
+                        revoked_at__isnull=True
+                    )
+                    |
+                    identity_models.Q(
+                        revoked_at__gte=identity_models.F(
+                            "verified_at"
+                        )
+                    )
+                ),
+                name="ent_identity_revocation_order",
+            ),
+
+        ]
+
+    def clean(self):
+
+        super().clean()
+
+        errors = {}
+
+        if self.is_active:
+
+            if not self.verified_by_id:
+                errors["verified_by"] = (
+                    "An active identity requires verification."
+                )
+
+            if not self.verified_at:
+                errors["verified_at"] = (
+                    "Verification timestamp is required."
+                )
+
+            if not self.verification_reason.strip():
+                errors["verification_reason"] = (
+                    "Verification reason is required."
+                )
+
+            if self.revoked_at or self.revoked_by_id:
+                errors["is_active"] = (
+                    "A revoked identity cannot be active."
+                )
+
+            if self.user_id and not self.user.is_active:
+                errors["user"] = (
+                    "Inactive user accounts cannot be linked actively."
+                )
+
+        if (
+            self.user_id
+            and self.verified_by_id == self.user_id
+        ):
+            errors["verified_by"] = (
+                "Users cannot verify their own identity."
+            )
+
+        if self.revoked_at:
+
+            if not self.revoked_by_id:
+                errors["revoked_by"] = (
+                    "Revocation officer is required."
+                )
+
+            if not self.revocation_reason.strip():
+                errors["revocation_reason"] = (
+                    "Revocation reason is required."
+                )
+
+        if self.pk:
+
+            previous = type(self).objects.filter(
+                pk=self.pk
+            ).values(
+                "employee_id",
+                "user_id",
+                "revoked_at",
+            ).first()
+
+            if previous:
+
+                if previous["employee_id"] != self.employee_id:
+                    errors["employee"] = (
+                        "Employee identity cannot be reassigned."
+                    )
+
+                if previous["user_id"] != self.user_id:
+                    errors["user"] = (
+                        "Linked user cannot be reassigned."
+                    )
+
+                if previous["revoked_at"] and self.is_active:
+                    errors["is_active"] = (
+                        "Revoked identities cannot be reactivated."
+                    )
+
+        if errors:
+            raise IdentityValidationError(errors)
+
+    def save(self, *args, **kwargs):
+
+        self.full_clean()
+
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+
+        raise IdentityValidationError(
+            "Identity records must be retained for auditing."
+        )
+
+    def __str__(self):
+
+        return (
+            f"EmployeeIdentity("
+            f"employee={self.employee_id}, "
+            f"user={self.user_id})"
+        )
