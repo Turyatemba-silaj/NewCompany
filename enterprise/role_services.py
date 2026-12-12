@@ -21,6 +21,7 @@ ALLOWED_APPS = {
 
 PROTECTED_MODELS = {
     "workflowexecutionrecord",
+    "employeeidentity",
     "enterpriserole",
     "userscopegrant",
     "accesschangelog",
