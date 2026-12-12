@@ -236,4 +236,3 @@ def resolve_locked_business_ownership(
         employee_id=employee_id,
         created_at=created_at,
     )
-
