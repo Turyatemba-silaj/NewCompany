@@ -60,19 +60,74 @@ def validate_reason(reason):
     return reason
 
 
-def available_role_permissions():
+WORKFLOW_ACTION_ALLOWLIST = frozenset({
+    "submit_workflow",
+    "verify_workflow",
+    "review_workflow",
+    "approve_workflow",
+    "reject_workflow",
+    "authorize_workflow",
+    "disburse_workflow",
+    "cancel_workflow",
+    "audit_workflow",
+})
 
-    return Permission.objects.filter(
-        content_type__app_label__in=ALLOWED_APPS
-    ).exclude(
-        content_type__model__in=PROTECTED_MODELS
-    ).select_related(
-        "content_type"
-    ).order_by(
-        "content_type__app_label",
-        "content_type__model",
-        "codename"
+RESTRICTED_WORKFLOW_PERMISSIONS = frozenset({
+    "delegate_workflow",
+    "configure_workflow",
+    "publish_workflow",
+})
+
+WORKFLOW_PROTECTED_MODELS = frozenset({
+    "workflowpolicy",
+    "workflowstage",
+    "workflowtransition",
+    "workflowinstance",
+})
+
+
+def available_role_permissions():
+    from django.db.models import Q
+
+    ordinary_permissions = (
+        Q(content_type__app_label__in=ALLOWED_APPS)
+        & ~Q(content_type__model__in=PROTECTED_MODELS)
+        & ~Q(
+            content_type__app_label="enterprise",
+            content_type__model__in=WORKFLOW_PROTECTED_MODELS,
+        )
     )
+
+    workflow_permissions = Q(
+        content_type__app_label="enterprise",
+        content_type__model="workflowinstance",
+        codename__in=WORKFLOW_ACTION_ALLOWLIST,
+    )
+
+    return (
+        Permission.objects.filter(
+            ordinary_permissions | workflow_permissions
+        )
+        .select_related("content_type")
+        .order_by(
+            "content_type__app_label",
+            "content_type__model",
+            "codename",
+        )
+    )
+
+
+def is_configurable_permission(permission):
+    if not isinstance(permission, Permission):
+        return False
+
+    if not permission.pk:
+        return False
+
+    return available_role_permissions().filter(
+        pk=permission.pk
+    ).exists()
+
 
 
 def role_snapshot(role):

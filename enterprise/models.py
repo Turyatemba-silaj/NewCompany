@@ -979,6 +979,22 @@ class WorkflowInstance(models.Model):
 
         ordering = ["-created_at", "-pk"]
 
+        permissions = (
+            ("submit_workflow", "Can submit business workflows"),
+            ("verify_workflow", "Can verify business workflows"),
+            ("review_workflow", "Can review business workflows"),
+            ("approve_workflow", "Can approve business workflows"),
+            ("reject_workflow", "Can reject business workflows"),
+            ("authorize_workflow", "Can authorize financial commitments"),
+            ("disburse_workflow", "Can disburse authorized payments"),
+            ("cancel_workflow", "Can cancel business workflows"),
+            ("audit_workflow", "Can audit business workflows"),
+            ("delegate_workflow", "Can delegate workflow authority"),
+            ("configure_workflow", "Can configure workflow policies"),
+            ("publish_workflow", "Can publish workflow policies"),
+        )
+
+
         constraints = [
 
             models.UniqueConstraint(
