@@ -20,6 +20,7 @@ ALLOWED_APPS = {
 }
 
 PROTECTED_MODELS = {
+    "workflowexecutionrecord",
     "enterpriserole",
     "userscopegrant",
     "accesschangelog",

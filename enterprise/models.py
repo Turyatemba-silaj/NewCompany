@@ -1284,3 +1284,224 @@ class WorkflowInstance(models.Model):
                         "Workflow revision must increase "
                         "by exactly one."
                     )
+
+
+import uuid
+
+from django.core.validators import RegexValidator
+
+
+class WorkflowExecutionRecord(models.Model):
+
+    execution_id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+
+    workflow = models.ForeignKey(
+        WorkflowInstance,
+        on_delete=models.PROTECT,
+        related_name="execution_records",
+    )
+
+    transition = models.ForeignKey(
+        WorkflowTransition,
+        on_delete=models.PROTECT,
+        related_name="execution_records",
+    )
+
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="workflow_executions",
+    )
+
+    idempotency_key = models.UUIDField(
+        unique=True,
+        editable=False,
+    )
+
+    request_fingerprint = models.CharField(
+        max_length=64,
+        validators=[
+            RegexValidator(
+                regex=r"^[0-9a-f]{64}$",
+                message="Invalid SHA-256 fingerprint.",
+            )
+        ],
+    )
+
+    action = models.CharField(max_length=80)
+
+    expected_revision = models.PositiveBigIntegerField()
+
+    resulting_revision = models.PositiveBigIntegerField()
+
+    resulting_status = models.CharField(
+        max_length=20,
+        choices=WorkflowInstance.Status.choices,
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    completed_at = models.DateTimeField()
+
+    class Meta:
+
+        ordering = ["-created_at"]
+
+        default_permissions = ()
+
+        constraints = [
+
+            models.UniqueConstraint(
+                fields=["workflow", "expected_revision"],
+                name="enterprise_exec_unique_revision",
+            ),
+
+            models.CheckConstraint(
+                condition=Q(expected_revision__gte=1),
+                name="enterprise_exec_positive_revision",
+            ),
+
+            models.CheckConstraint(
+                condition=Q(
+                    resulting_revision=F("expected_revision") + 1
+                ),
+                name="enterprise_exec_revision_increment",
+            ),
+
+            models.CheckConstraint(
+                condition=Q(
+                    resulting_status__in=[
+                        "active",
+                        "completed",
+                        "rejected",
+                        "cancelled",
+                    ]
+                ),
+                name="enterprise_exec_valid_status",
+            ),
+
+            models.CheckConstraint(
+                condition=Q(
+                    action__in=[
+                        "submit",
+                        "verify",
+                        "review",
+                        "approve",
+                        "reject",
+                        "authorize",
+                        "disburse",
+                        "cancel",
+                    ]
+                ),
+                name="enterprise_exec_valid_action",
+            ),
+
+            models.CheckConstraint(
+                condition=Q(
+                    request_fingerprint__regex=r"^[0-9a-f]{64}$"
+                ),
+                name="enterprise_exec_valid_fingerprint",
+            ),
+
+        ]
+
+        indexes = [
+
+            models.Index(
+                fields=["workflow", "created_at"],
+                name="ent_exec_workflow_time_idx",
+            ),
+
+            models.Index(
+                fields=["actor", "created_at"],
+                name="ent_exec_actor_time_idx",
+            ),
+
+            models.Index(
+                fields=["action", "created_at"],
+                name="ent_exec_action_time_idx",
+            ),
+
+        ]
+
+    def __str__(self):
+        return str(self.execution_id)
+
+    def clean(self):
+
+        super().clean()
+
+        if not self._state.adding:
+            raise ValidationError(
+                "Execution records cannot be modified."
+            )
+
+        if self.workflow_id and self.transition_id:
+
+            if (
+                self.workflow.policy_id
+                != self.transition.policy_id
+            ):
+                raise ValidationError(
+                    "Transition and workflow policies differ."
+                )
+
+            if self.action != self.transition.action:
+                raise ValidationError(
+                    "Execution action does not match transition."
+                )
+
+            expected_status = (
+                "active"
+                if self.transition.outcome == "continue"
+                else self.transition.outcome
+            )
+
+            if self.resulting_status != expected_status:
+                raise ValidationError(
+                    "Resulting status does not match transition."
+                )
+
+            if (
+                self.resulting_revision
+                != self.workflow.revision
+            ):
+                raise ValidationError(
+                    "Execution revision does not match workflow."
+                )
+
+            if self.resulting_status != self.workflow.status:
+                raise ValidationError(
+                    "Execution status does not match workflow."
+                )
+
+            if (
+                self.workflow.current_stage_id
+                != self.transition.to_stage_id
+            ):
+                raise ValidationError(
+                    "Execution destination does not match workflow."
+                )
+
+    def save(self, *args, **kwargs):
+
+        if not self._state.adding:
+            raise ValidationError(
+                "Execution records cannot be modified."
+            )
+
+        kwargs["force_insert"] = True
+
+        self.full_clean()
+
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+
+        raise ValidationError(
+            "Execution records cannot be deleted."
+        )
