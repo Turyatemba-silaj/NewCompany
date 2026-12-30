@@ -1,4 +1,4 @@
-﻿from datetime import datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -77,19 +77,36 @@ class Salary(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     def is_attendance_paid_employee(self):
-        return self.employee_id and self.employee.role in {"guard", "supervisor"}
+        return bool(
+            self.employee_id and self.employee.role in {"guard", "supervisor"}
+            and not self.employee.uses_fixed_monthly_salary
+        )
 
     def latest_payable_attendance_date(self):
         if not self.employee_id:
             return None
-        attendances = Attendance.objects.select_related("shift").filter(
-            attended_guard=self.employee,
-            present=True,
-        ).order_by("-date", "-attendance_id")
-        for attendance in attendances:
-            if attendance.is_payable_shift:
-                return attendance.date
-        return None
+
+        from django.core.exceptions import ValidationError
+        from webroaster.historical_payroll_services import (
+            historical_shift_keys,
+        )
+
+        organization_id = self.employee.organization_id
+
+        if not organization_id:
+            raise ValidationError(
+                "Employee organization is required."
+            )
+
+        keys = historical_shift_keys(
+            organization_id=organization_id,
+            employee_id=self.employee_id,
+        )
+
+        return max(
+            (work_date for work_date, category in keys),
+            default=None,
+        )
 
     def get_period_dates(self):
         today = self.latest_payable_attendance_date() if self.is_attendance_paid_employee() else timezone.localdate()
@@ -121,29 +138,37 @@ class Salary(models.Model):
 
     @property
     def shifts_worked(self):
+        if not self.is_attendance_paid_employee():
+            return 0
         start_date, end_date = self.get_period_dates()
         return self.attendance_shift_count(start_date=start_date, end_date=end_date)
 
-    def attendance_shift_count(self, start_date=None, end_date=None):
-        if not self.employee_id:
+    def attendance_shift_count(
+        self,
+        start_date=None,
+        end_date=None,
+    ):
+        if not self.is_attendance_paid_employee():
             return 0
-        attendances = Attendance.objects.select_related("site", "shift", "attended_guard").filter(
-            attended_guard=self.employee,
-            present=True,
-        ).order_by("date", "shift__shift_type", "attendance_id")
-        if start_date and end_date:
-            attendances = attendances.filter(date__range=(start_date, end_date))
-        elif start_date:
-            attendances = attendances.filter(date__gte=start_date)
-        elif end_date:
-            attendances = attendances.filter(date__lte=end_date)
-        earned_shifts = set()
-        for attendance in attendances:
-            if not attendance.is_payable_shift:
-                continue
-            shift_key = (attendance.date, attendance.shift.shift_type if attendance.shift_id else None)
-            earned_shifts.add(shift_key)
-        return len(earned_shifts)
+
+        from django.core.exceptions import ValidationError
+        from webroaster.historical_payroll_services import (
+            historical_shift_count,
+        )
+
+        organization_id = self.employee.organization_id
+
+        if not organization_id:
+            raise ValidationError(
+                "Employee organization is required."
+            )
+
+        return historical_shift_count(
+            organization_id=organization_id,
+            employee_id=self.employee_id,
+            start_date=start_date,
+            end_date=end_date,
+        )
 
     @property
     def cumulative_shifts_worked(self):
@@ -471,7 +496,7 @@ class PayrollPeriod(models.Model):
         db_table = "payroll_periods"
         ordering = ["-start_date", "name"]
         constraints = [
-            models.UniqueConstraint(fields=["start_date", "end_date"], name="uniq_payroll_period"),
+            models.UniqueConstraint(fields=["organization", "start_date", "end_date"], name="uniq_org_payroll_period"),
         ]
 
 
@@ -1178,6 +1203,15 @@ class Payment(models.Model):
 
 class Supplier(models.Model):
     """Approved supplier master data used by procurement and accounts payable."""
+    organization = models.ForeignKey(
+        "enterprise.Organization",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_index=True,
+    )
+
     supplier_id = models.AutoField(primary_key=True)
     supplier_code = models.CharField(max_length=30, unique=True, blank=True, null=True, editable=False)
     supplier_name = models.CharField(max_length=255)

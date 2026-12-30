@@ -1,4 +1,4 @@
-﻿import csv
+import csv
 import json
 import io
 import re
@@ -282,8 +282,8 @@ MODULE_GROUPS = {
 
 DEPARTMENTS = [
     {"name": "Operations", "items": ["clients", "contracts", "sites", "site-posts", "site-risk-assessments", "shifts", "assets", "asset-assignments", "incidents", "deployments", "attendance", "supervisor-visits", "patrol-routes", "patrol-checkpoints", "patrol-sessions", "patrol-checkpoint-visits"]},
-    {"name": "Human Resources", "items": ["employees", "employee-compliance", "exit-clearances", "job-postings", "job-applications", "job-application-notifications", "training", "leaves", "disciplinary-actions", "performance-evaluations", "documents"]},
-    {"name": "Finance", "items": ["payroll", "procurement", "invoices", "paymees", "payments", "budgets", "expenses"]},
+    {"name": "Human Resources", "items": ["employees", "employee-compliance", "exit-clearances", "job-postings", "job-applications", "job-application-notifications", "training", "leaves", "disciplinary-actions", "performance-evaluations", "documents", "payroll"]},
+    {"name": "Finance", "items": ["procurement", "invoices", "paymees", "payments", "budgets", "expenses"]},
 ]
 
 def get_config(model_name):
@@ -534,7 +534,8 @@ def build_navigation(user=None, active_model=None):
             continue
         department_active = any(item["active"] for item in items)
         departments.append({"name": department["name"], "items": items, "active": department_active})
-    return departments
+    from enterprise.organizational_navigation import organize_navigation
+    return organize_navigation(user, departments)
 
 
 def base_context(user=None, active_model=None):

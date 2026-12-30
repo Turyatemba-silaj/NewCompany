@@ -1,0 +1,27 @@
+{% extends "webroaster/base.html" %}
+{% block content %}
+<h1>Human Resources — Payroll workflow</h1>
+<p>HR calculates, submits and independently verifies payroll. Finance authorizes and executes payment separately.</p>
+<p><a href="{% url 'webroaster:list' 'payroll' %}{% if selected %}?organization_id={{ selected.pk }}{% endif %}">Salary register and wage preview</a></p>
+<form method="get">
+  <label>Organization <select name="organization_id" required>
+    <option value="">Choose organization</option>
+    {% for org in organizations %}<option value="{{ org.pk }}"{% if selected.pk == org.pk %} selected{% endif %}>{{ org.name }}</option>{% endfor %}
+  </select></label><button type="submit">Open</button>
+</form>
+{% if selected %}
+<h2>{{ selected.name }} — payroll runs</h2>
+{% if can_profile %}<p><a href="{% url 'webroaster:hr_payroll_profiles' %}?organization_id={{ selected.pk }}">Configure supervisor pay profiles</a></p>{% endif %}
+<table><thead><tr><th>Run</th><th>Period</th><th>Stage</th><th>Net pay (UGX)</th></tr></thead>
+<tbody>{% for record in page %}
+<tr><td><a href="{% url 'banking:workflow_detail' record.pk %}">Run #{{ record.run_id }}</a></td>
+<td>{{ record.period_start }} to {{ record.period_end }}</td><td>{{ record.get_stage_display }}</td><td>{{ record.run.total_net }}</td></tr>
+{% empty %}<tr><td colspan="4">No payroll runs.</td></tr>{% endfor %}</tbody></table>
+{% include "banking/pagination.html" %}
+{% if can_create %}
+<h2>Prepare payroll</h2>
+<p>Choose exact dates and salary records. One verified payable day per wage employee per date. Existing submitted and paid snapshots cannot be overwritten.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">Calculate payroll run</button></form>
+{% endif %}
+{% endif %}
+{% endblock %}

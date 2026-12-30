@@ -1766,3 +1766,12 @@ class EmployeeIdentity(identity_models.Model):
             f"employee={self.employee_id}, "
             f"user={self.user_id})"
         )
+
+# SECURE360 centralized configuration models
+from enterprise.configuration_models import (
+    ConfigurationCategory,
+    ConfigurationDefinition,
+    OrganizationConfiguration,
+    BranchConfiguration,
+    ConfigurationChangeLog,
+)

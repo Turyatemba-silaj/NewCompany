@@ -4,6 +4,11 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
 from enterprise.models import EnterpriseRole
+
+from enterprise.configuration_permissions import (
+    PERMISSION_REGISTRY,
+)
+
 from enterprise.separation_of_duties import (
     validate_role_permissions,
     SeparationOfDutiesViolation,
@@ -31,6 +36,11 @@ PROTECTED_MODELS = {
     "workflowstage",
     "workflowtransition",
     "workflowinstance",
+    "branchconfiguration",
+    "configurationcategory",
+    "configurationchangelog",
+    "configurationdefinition",
+    "organizationconfiguration",
 }
 
 
@@ -113,6 +123,10 @@ def available_role_permissions():
     return (
         Permission.objects.filter(
             ordinary_permissions | workflow_permissions
+        )
+        .exclude(
+            content_type__app_label="enterprise",
+            codename__in=tuple(PERMISSION_REGISTRY),
         )
         .select_related("content_type")
         .order_by(
@@ -354,6 +368,125 @@ def deactivate_enterprise_role(
         actor=actor,
         role=role,
         action="enterprise_role_deactivate",
+        previous=previous,
+        reason=reason
+    )
+
+    return role
+
+
+
+# SECURE360 HR.7d.3:
+# Protected enterprise role activation.
+
+@transaction.atomic
+def activate_enterprise_role(
+    *,
+    actor,
+    role_id,
+    reason
+):
+    actor = require_role_administrator(actor)
+    reason = validate_reason(reason)
+
+    if type(role_id) is not int or role_id <= 0:
+        raise ValidationError("Invalid enterprise role.")
+
+    if len(reason) > 4000:
+        raise ValidationError(
+            "Provide a reason of 1 to 4000 characters."
+        )
+
+    role = (
+        EnterpriseRole.objects
+        .select_for_update()
+        .get(pk=role_id)
+    )
+
+    group = (
+        Group.objects
+        .select_for_update()
+        .get(pk=role.group_id)
+    )
+
+    role.full_clean()
+
+    if role.is_active:
+        raise ValidationError(
+            "Enterprise role is already active."
+        )
+
+    if group.name != ROLE_PREFIX + role.display_name:
+        raise ValidationError(
+            "Invalid dedicated enterprise role group."
+        )
+
+    if group.permissions.exists():
+        raise ValidationError(
+            "Enterprise groups cannot have global permissions."
+        )
+
+    if group.user_set.exists():
+        raise ValidationError(
+            "Enterprise groups cannot have direct memberships."
+        )
+
+    permissions = list(
+        role.permissions.select_related("content_type")
+    )
+
+    if not permissions:
+        raise ValidationError(
+            "Configure role permissions before activation."
+        )
+
+    permission_ids = {
+        permission.pk
+        for permission in permissions
+    }
+
+    allowed_ids = set(
+        available_role_permissions()
+        .filter(pk__in=permission_ids)
+        .values_list("pk", flat=True)
+    )
+
+    if permission_ids != allowed_ids:
+        raise ValidationError(
+            "Role contains invalid or protected permissions."
+        )
+
+    try:
+        validate_role_permissions(permissions)
+    except SeparationOfDutiesViolation as exc:
+        raise ValidationError(str(exc)) from exc
+
+    from enterprise.models import UserScopeGrant
+
+    # Do not silently reactivate historical access grants.
+    if UserScopeGrant.objects.filter(
+        role_id=role.group_id,
+        is_active=True
+    ).exists():
+        raise ValidationError(
+            "Revoke outstanding access grants before "
+            "activating the enterprise role."
+        )
+
+    previous = role_snapshot(role)
+
+    role.is_active = True
+
+    role.full_clean()
+
+    role.save(
+        update_fields=["is_active", "updated_at"]
+    )
+
+    write_role_audit(
+        actor=actor,
+        role=role,
+        action="enterprise_role_activate",
         previous=previous,
         reason=reason
     )

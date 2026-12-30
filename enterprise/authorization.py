@@ -5,6 +5,12 @@ from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from django.db.models.functions import Now
 from enterprise.role_services import available_role_permissions
+
+from enterprise.configuration_permissions import (
+    get_permission as get_configuration_permission,
+    is_scope_classified,
+)
+
 from django.utils import timezone
 
 from enterprise.models import (
@@ -95,6 +101,38 @@ def authorize(
         "enterprise"
     }:
         return deny("UNSUPPORTED_PERMISSION_APP")
+
+    # Configuration permissions are protected and inactive.
+    # Scope classification never grants authority.
+    configuration_spec = get_configuration_permission(permission)
+
+    if configuration_spec is not None:
+
+        if configuration_spec.authority_type == "platform":
+            return deny("PLATFORM_AUTHORITY_REQUIRED")
+
+        if department_id is not None:
+            return deny("CONFIGURATION_DEPARTMENT_SCOPE_FORBIDDEN")
+
+        if not valid_identifier(organization_id):
+            return deny("CONFIGURATION_ORGANIZATION_REQUIRED")
+
+        if branch_id is not None and not valid_identifier(branch_id):
+            return deny("CONFIGURATION_INVALID_BRANCH")
+
+        configuration_scope = (
+            "branch" if branch_id is not None
+            else "organization"
+        )
+
+        if not is_scope_classified(
+            permission,
+            configuration_scope
+        ):
+            return deny("CONFIGURATION_SCOPE_NOT_ALLOWED")
+
+        # No tenant configuration authority is active yet.
+        return deny("CONFIGURATION_PERMISSION_DISABLED")
 
     if not valid_identifier(organization_id):
         return deny("ORGANIZATION_REQUIRED")

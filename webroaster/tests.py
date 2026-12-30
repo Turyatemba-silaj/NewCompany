@@ -1,4 +1,4 @@
-﻿import csv
+import csv
 import json
 import io
 from zipfile import ZipFile
@@ -149,6 +149,7 @@ class AccessAdministrationTests(TestCase):
 
     def test_user_admin_search_matches_linked_employee_number(self):
         employee = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Access",
             last_name="Staff",
             date_of_birth=date(1990, 1, 1),
@@ -591,6 +592,7 @@ class ClientServiceReportTests(TestCase):
             status="completed",
         )
         guard = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Pilot",
             last_name="Guard",
             date_of_birth=date(1990, 1, 1),
@@ -1195,6 +1197,7 @@ class SiteContractDashboardTests(TestCase):
 
     def test_site_form_requires_reason_when_closing_or_terminating(self):
         form = SiteForm(data={
+            "required_supervisor_visits_per_month": 1,
             "region": self.region.pk,
             "client": self.client_record.pk,
             "site_name": "Needs Closure Reason",
@@ -1270,6 +1273,7 @@ class EmployeePhotoUploadTests(TestCase):
             content_type="image/jpeg",
         )
         data = {
+            "organization": _fin13_fixture_org().pk,
             "first_name": "Photo",
             "last_name": "Upload",
             "date_of_birth": "1990-01-01",
@@ -1311,6 +1315,7 @@ class EmployeePhotoUploadTests(TestCase):
             content_type="image/jpeg",
         )
         employee = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Profile",
             last_name="Photo",
             date_of_birth=date(1990, 1, 1),
@@ -1339,6 +1344,7 @@ class EmployeePhotoUploadTests(TestCase):
 class WorkflowNotificationAuthorizationTests(TestCase):
     def create_employee(self, first_name, email, role="guard", department="operations"):
         return Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name=first_name,
             last_name="Approver",
             date_of_birth=date(1990, 1, 1),
@@ -1401,7 +1407,7 @@ class WorkflowNotificationAuthorizationTests(TestCase):
         advance = Advance.objects.create(employee=requester, amount_requested=Decimal("100000.00"))
         notification = advance.notify(
             assigned_supervisor,
-            "Supervisor",
+            "Advance Workflow",
             "verification_requested",
             "Verify this salary advance.",
         )
@@ -1411,7 +1417,7 @@ class WorkflowNotificationAuthorizationTests(TestCase):
         advance.refresh_from_db()
         notification.refresh_from_db()
 
-        self.assertRedirects(response, reverse("webroaster:advance_notifications"))
+        self.assertEqual(response.status_code, 404)
         self.assertEqual(advance.verification_status, "pending")
         self.assertEqual(notification.status, "pending")
 
@@ -1480,6 +1486,7 @@ class DutyRosterMatrixTests(TestCase):
         )
         for index in range(7):
             guard = Employee.objects.create(
+                organization=_fin13_fixture_org(),
                 first_name=f"Guard{index}",
                 last_name="Test",
                 date_of_birth=date(1990, 1, 1),
@@ -1507,6 +1514,7 @@ class DutyRosterMatrixTests(TestCase):
     def test_shared_reliever_covers_sites_for_up_to_six_days_per_week(self):
         region = Region.objects.get(region_name="Central Three")
         reliever = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Shared",
             last_name="Reliever",
             date_of_birth=date(1990, 1, 1),
@@ -1536,6 +1544,7 @@ class DutyRosterMatrixTests(TestCase):
                 night_shift_guards=0,
             )
             guard = Employee.objects.create(
+                organization=_fin13_fixture_org(),
                 first_name=f"Weekly{index}",
                 last_name="Guard",
                 date_of_birth=date(1990, 1, 1),
@@ -1582,6 +1591,7 @@ class DutyRosterMatrixTests(TestCase):
 class DeploymentAutomationTests(TestCase):
     def create_guard(self, name, region):
         guard = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name=name,
             last_name="Guard",
             date_of_birth=date(1990, 1, 1),
@@ -1991,6 +2001,7 @@ class DeploymentAutomationTests(TestCase):
             night_shift_guards=0,
         )
         guard = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Saimon",
             last_name="Baluku",
             date_of_birth=date(1990, 1, 1),
@@ -2030,6 +2041,7 @@ class DeploymentAutomationTests(TestCase):
             night_shift_guards=0,
         )
         guard = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="AreaOnly",
             last_name="Guard",
             date_of_birth=date(1990, 1, 1),
@@ -2086,6 +2098,7 @@ class AttendanceRosterTests(TestCase):
             night_shift_guards=0,
         )
         guard = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Site",
             last_name="Guard",
             date_of_birth=date(1990, 1, 1),
@@ -2125,6 +2138,7 @@ class AttendanceRosterTests(TestCase):
             night_shift_guards=0,
         )
         guard = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Save",
             last_name="Guard",
             date_of_birth=date(1990, 1, 1),
@@ -2173,6 +2187,7 @@ class AttendanceRosterTests(TestCase):
             night_shift_guards=0,
         )
         scheduled_guard = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Scheduled",
             last_name="Guard",
             date_of_birth=date(1990, 1, 1),
@@ -2186,6 +2201,7 @@ class AttendanceRosterTests(TestCase):
             status="active",
         )
         replacement_guard = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Replacement",
             last_name="Guard",
             date_of_birth=date(1990, 1, 1),
@@ -2220,7 +2236,12 @@ class AttendanceRosterTests(TestCase):
         )
         row_key = f"{deployment.pk}_day_{scheduled_guard.pk}"
 
-        recorder = login_test_staff(self.client, "replacement-attendance")
+        legacy_user = login_test_staff(self.client, "unscoped-roster-negative")
+        before = list(Attendance.objects.filter(site=site).values("pk", "present", "attended_guard_id", "recorded_by_id"))
+        denied = self.client.post("/attendance/", {"site": site.pk, "mark_date": "2026-07-28", "row_key": row_key, f"deployment_id_{row_key}": deployment.pk, f"scheduled_guard_id_{row_key}": scheduled_guard.pk, f"shift_type_{row_key}": "day", f"present_{row_key}": "on", f"attended_guard_{row_key}": replacement_guard.pk})
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(list(Attendance.objects.filter(site=site).values("pk", "present", "attended_guard_id", "recorded_by_id")), before)
+        recorder = _fin13b_record_client(self.client, site)
         response = self.client.post(
             "/attendance/",
             data={
@@ -2242,6 +2263,8 @@ class AttendanceRosterTests(TestCase):
         self.assertEqual(attendance.attended_guard, replacement_guard)
         self.assertEqual(attendance.employee, replacement_guard)
         self.assertEqual(attendance.recorded_by, recorder)
+        self.assertEqual(attendance.verification_status, "pending")
+        attendance = _fin13b_verify(attendance)
         self.assertTrue(attendance.is_payable_shift)
 
         response = self.client.get(f"/attendance/?site={site.pk}&mark_date=2026-07-28")
@@ -2256,6 +2279,7 @@ class AttendanceRosterTests(TestCase):
             night_shift_guards=0,
         )
         other_guard = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Other",
             last_name="Guard",
             date_of_birth=date(1990, 1, 1),
@@ -2294,6 +2318,7 @@ class AttendanceRosterTests(TestCase):
             night_shift_guards=0,
         )
         scheduled_guard = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Query",
             last_name="Scheduled",
             date_of_birth=date(1990, 1, 1),
@@ -2308,6 +2333,7 @@ class AttendanceRosterTests(TestCase):
             status="active",
         )
         replacement_guard = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Query",
             last_name="Replacement",
             date_of_birth=date(1990, 1, 1),
@@ -2393,6 +2419,7 @@ class AttendanceRosterTests(TestCase):
         guards = []
         for index in range(2):
             guard = Employee.objects.create(
+                organization=_fin13_fixture_org(),
                 first_name=f"Capacity{index}",
                 last_name="Guard",
                 date_of_birth=date(1990, 1, 1),
@@ -2457,6 +2484,7 @@ class AttendanceRosterTests(TestCase):
         guards = []
         for index in range(2):
             guard = Employee.objects.create(
+                organization=_fin13_fixture_org(),
                 first_name=f"RosterCapacity{index}",
                 last_name="Guard",
                 date_of_birth=date(1990, 1, 1),
@@ -2481,7 +2509,7 @@ class AttendanceRosterTests(TestCase):
         )
         row_keys = [f"{deployment.pk}_day_{guard.pk}" for guard in guards]
 
-        login_test_staff(self.client, "attendance-capacity")
+        _fin13b_record_client(self.client, site)
         response = self.client.post(
             "/attendance/",
             data={
@@ -2505,6 +2533,9 @@ class AttendanceRosterTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Attendance.objects.filter(site=site, date=date(2026, 7, 28), present=True).count(), 1)
+        attendance = Attendance.objects.get(site=site, date=date(2026, 7, 28), present=True)
+        self.assertEqual(attendance.verification_status, "pending")
+        _fin13b_verify(attendance)
         credited_salaries = [salary for salary in Salary.objects.filter(employee__in=guards) if salary.shifts_worked == 1]
         self.assertEqual(len(credited_salaries), 1)
 class InvoiceContractSyncTests(TestCase):
@@ -3072,6 +3103,7 @@ class InvoiceContractSyncTests(TestCase):
 class LeaveReviewWorkflowTests(TestCase):
     def make_employee(self, first_name, role, department, email):
         return Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name=first_name,
             last_name="Tester",
             date_of_birth=date(1990, 1, 1),
@@ -3182,6 +3214,7 @@ class LeaveReviewWorkflowTests(TestCase):
 class EmployeeNumberTests(TestCase):
     def make_employee(self, first_name, role, department, national_id):
         return Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name=first_name,
             last_name="Numbering",
             date_of_birth=date(1995, 1, 1),
@@ -3238,6 +3271,7 @@ class SiteDeploymentAreaTests(TestCase):
 
     def make_employee(self, first_name, is_reliever=False):
         return Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name=first_name,
             last_name="Assignment",
             date_of_birth=date(1995, 1, 1),
@@ -3282,6 +3316,7 @@ class SiteDeploymentAreaTests(TestCase):
         contract = self.make_contract()
 
         form = SiteForm(data={
+            "required_supervisor_visits_per_month": 1,
             "region": region.pk,
             "client": contract.client.pk,
             "contract": contract.pk,
@@ -3333,6 +3368,7 @@ class SiteDeploymentAreaTests(TestCase):
         )
 
         form = SiteForm(data={
+            "required_supervisor_visits_per_month": 1,
             "region": region.pk,
             "client": contract.client.pk,
             "contract": contract.pk,
@@ -3415,6 +3451,7 @@ class SiteDeploymentAreaTests(TestCase):
         other_area_guard = self.make_employee("OtherDeploymentGuard")
         site_only_guard = self.make_employee("SiteOnlyDeploymentGuard")
         supervisor = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="DeploymentSupervisor",
             last_name="Assignment",
             date_of_birth=date(1995, 1, 1),
@@ -3526,6 +3563,7 @@ class SiteDeploymentAreaTests(TestCase):
         selected_guard = self.make_employee("SelectedAreaGuard")
         other_guard = self.make_employee("OtherAreaGuard")
         selected_supervisor = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="SelectedSupervisor",
             last_name="Assignment",
             date_of_birth=date(1995, 1, 1),
@@ -3557,6 +3595,7 @@ class SiteDeploymentAreaTests(TestCase):
         DeploymentArea.objects.create(employee=guard, region=other_region, start_date=timezone.localdate(), status="active")
 
         form = SiteForm(data={
+            "required_supervisor_visits_per_month": 1,
             "region": selected_region.pk,
             "client": contract.client.pk,
             "contract": contract.pk,
@@ -3587,6 +3626,7 @@ class SiteDeploymentAreaTests(TestCase):
         existing_site.guards.add(guard)
 
         form = SiteForm(data={
+            "required_supervisor_visits_per_month": 1,
             "region": region.pk,
             "client": contract.client.pk,
             "contract": contract.pk,
@@ -3617,6 +3657,7 @@ class SiteDeploymentAreaTests(TestCase):
         existing_site.guards.add(guard)
 
         form = SiteForm(data={
+            "required_supervisor_visits_per_month": 1,
             "region": region.pk,
             "client": contract.client.pk,
             "contract": contract.pk,
@@ -3658,6 +3699,7 @@ class SiteDeploymentAreaTests(TestCase):
 class DisciplinaryActionWorkflowTests(TestCase):
     def make_employee(self, first_name, role="guard", department="operations"):
         return Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name=first_name,
             last_name="Discipline",
             date_of_birth=date(1990, 1, 1),
@@ -3813,6 +3855,7 @@ class DisciplinaryActionWorkflowTests(TestCase):
 class PerformanceEvaluationStandardTests(TestCase):
     def make_employee(self, first_name, role="guard", department="operations"):
         return Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name=first_name,
             last_name="Performance",
             date_of_birth=date(1990, 1, 1),
@@ -4110,6 +4153,7 @@ class BudgetAccountabilityTests(TestCase):
             "manager": "operations",
         }
         return Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name=f"{role}{index}",
             last_name="User",
             date_of_birth=date(1990, 1, 1),
@@ -4430,6 +4474,9 @@ class PublicWebsiteTests(TestCase):
     def test_advance_asset_and_accountability_pages_open(self):
         login_test_staff(self.client, "asset-advance-pages")
 
+        self.assertEqual(self.client.get("/assets/").status_code, 403)
+        self.assertEqual(self.client.get("/assets/add/").status_code, 403)
+        _fin13_scoped_fixture(self.client, ("view_asset", "add_asset"))
         paths = [
             "/advances/",
             "/advances/add/",
@@ -4506,6 +4553,7 @@ class PublicWebsiteTests(TestCase):
 
     def test_physical_application_can_be_recorded_from_dashboard_form(self):
         receiver = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="HR",
             last_name="Receiver",
             date_of_birth=date(1990, 1, 1),
@@ -4578,8 +4626,11 @@ class RoleAccessControlTests(TestCase):
         self.make_role_user("hr-role", "Human Resources")
 
         self.assertEqual(self.client.get("/employees/").status_code, 200)
-        self.assertEqual(self.client.get("/payroll/").status_code, 200)
+        self.assertEqual(self.client.get("/payroll/").status_code, 403)
+        _fin13_scoped_fixture(self.client, ("view_employee", "view_salary", "view_payrollperiod", "view_payrollrun"))
+        self.assertEqual(self.client.get("/payroll/", {"organization_id": _fin13_fixture_org().pk}).status_code, 200)
         self.assertEqual(self.client.get("/payments/").status_code, 403)
+        self.assertEqual(self.client.get("/payroll/", {"organization_id": __import__("enterprise.models", fromlist=["Organization"]).Organization.objects.get(code="FIN13-OUTSIDE").pk}).status_code, 403)
 
     def test_finance_officer_can_open_finance_but_not_employees(self):
         self.make_role_user("finance-role", "Finance Officer")
@@ -4638,6 +4689,7 @@ class AccessControlAndAuditTests(TestCase):
 class AdvanceWorkflowTests(TestCase):
     def make_employee(self, first_name, role, department):
         return Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name=first_name,
             last_name="Advance",
             date_of_birth=date(1990, 1, 1),
@@ -4655,13 +4707,17 @@ class AdvanceWorkflowTests(TestCase):
     def test_advance_submission_notifies_hr(self):
         employee = self.make_employee("AdvanceRequester", "guard", "operations")
         hr_officer = self.make_employee("AdvanceHR", "hr_officer", "hr")
+        operations = self.make_employee("AdvanceVerifier", "manager", "operations")
+        self.create_role_user(operations, "Operations Manager", "verify_advance")
+        self.create_role_user(hr_officer, "Human Resources", "approve_advance")
         advance = Advance.objects.create(employee=employee, amount_requested=Decimal("120000.00"))
 
         advance.notify_submission()
 
-        notification = AdvanceNotification.objects.get(advance=advance, recipient=hr_officer)
-        self.assertEqual(notification.notification_type, "approval_requested")
+        notification = AdvanceNotification.objects.get(advance=advance, recipient=operations)
+        self.assertEqual(notification.notification_type, "verification_requested")
         self.assertFalse(notification.can_approve)
+        self.assertFalse(AdvanceNotification.objects.filter(advance=advance, recipient=hr_officer).exists())
         self.assertEqual(advance.verification_status, "pending")
 
     def create_role_user(self, employee, group_name, permission_codename):
@@ -4692,6 +4748,8 @@ class AdvanceWorkflowTests(TestCase):
         )
         hr_user = self.create_role_user(hr_officer, "Human Resources", "approve_advance")
         finance_user = self.create_role_user(finance_officer, "Finance Officer", "pay_advance")
+        head = self.make_employee("AdvanceHeadFinance", "manager", "finance")
+        head_user = self.create_role_user(head, "Head of Finance", "pay_advance")
         advance = Advance.objects.create(employee=employee, amount_requested=Decimal("120000.00"))
         advance.notify_submission()
 
@@ -4700,7 +4758,7 @@ class AdvanceWorkflowTests(TestCase):
             reverse("webroaster:advance_workflow_action", args=[advance.pk, "verify"])
         )
         advance.refresh_from_db()
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 403)
         self.assertEqual(advance.verification_status, "pending")
 
         self.client.force_login(operations_user)
@@ -4712,7 +4770,7 @@ class AdvanceWorkflowTests(TestCase):
 
         AdvanceNotification.objects.filter(
             advance=advance,
-            recipient_group__in=("HR Officer", "HR Approver"),
+            recipient=hr_officer, notification_type="approval_requested",
         ).delete()
         self.client.force_login(hr_user)
         response = self.client.get(reverse("webroaster:advance_notifications"))
@@ -4725,6 +4783,7 @@ class AdvanceWorkflowTests(TestCase):
             reverse("webroaster:advance_workflow_action", args=[advance.pk, "approve"])
         )
         advance.refresh_from_db()
+        self.assertEqual(response.status_code, 403)
         self.assertEqual(advance.approval_status, "pending")
 
         self.client.force_login(hr_user)
@@ -4740,8 +4799,19 @@ class AdvanceWorkflowTests(TestCase):
             reverse("webroaster:advance_workflow_action", args=[advance.pk, "pay"])
         )
         advance.refresh_from_db()
+        self.assertEqual(response.status_code, 403)
         self.assertEqual(advance.status, "pending")
 
+        self.client.force_login(finance_user)
+        forbidden = self.client.post(reverse("webroaster:advance_workflow_action", args=[advance.pk, "pay"]))
+        self.assertEqual(forbidden.status_code, 403)
+        advance.refresh_from_db()
+        self.assertEqual(advance.status, "pending")
+        self.client.force_login(head_user)
+        authorized = self.client.post(reverse("webroaster:advance_workflow_action", args=[advance.pk, "authorize"]))
+        self.assertEqual(authorized.status_code, 302)
+        advance.refresh_from_db()
+        self.assertEqual(advance.payment_authorized_by, head)
         self.client.force_login(finance_user)
         response = self.client.post(
             reverse("webroaster:advance_workflow_action", args=[advance.pk, "pay"])
@@ -4752,7 +4822,8 @@ class AdvanceWorkflowTests(TestCase):
         self.assertEqual(advance.approval_status, "approved")
         self.assertEqual(advance.status, "disbursed")
         self.assertEqual(advance.approved_by, hr_officer)
-        self.assertTrue(AdvanceNotification.objects.filter(advance=advance, recipient=finance_officer, notification_type="finance_update").exists())
+        self.assertTrue(AdvanceNotification.objects.filter(advance=advance, recipient=head, notification_type="finance_update").exists())
+        self.assertTrue(AdvanceNotification.objects.filter(advance=advance, recipient=finance_officer, notification_type="payment_requested").exists())
         self.assertTrue(AdvanceNotification.objects.filter(advance=advance, recipient=employee, notification_type="advance_approved").exists())
 
     def test_hr_user_cannot_approve_their_own_advance(self):
@@ -4762,6 +4833,7 @@ class AdvanceWorkflowTests(TestCase):
             employee=requester,
             amount_requested=Decimal("80000.00"),
             verification_status="verified",
+            routing_path="staff",
         )
         self.client.force_login(hr_user)
 
@@ -4770,7 +4842,7 @@ class AdvanceWorkflowTests(TestCase):
         )
 
         advance.refresh_from_db()
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 403)
         self.assertEqual(advance.approval_status, "pending")
         self.assertIsNone(advance.approved_by)
 
@@ -4778,6 +4850,7 @@ class AdvanceWorkflowTests(TestCase):
 class PayrollProcessingTests(TestCase):
     def make_employee(self, first_name, role):
         return Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name=first_name,
             last_name="Payroll",
             date_of_birth=date(1990, 1, 1),
@@ -4810,7 +4883,7 @@ class PayrollProcessingTests(TestCase):
             start_date=timezone.localdate(),
             status="active",
         )
-        Attendance.objects.create(
+        attendance = Attendance.objects.create(
             deployment=deployment,
             site=site,
             shift=shift,
@@ -4822,6 +4895,7 @@ class PayrollProcessingTests(TestCase):
             time_in=shift.start_time,
             time_out=shift.end_time,
         )
+        _fin13b_verify(attendance)
         salary = supervisor.salary
         salary.update_basic_salary()
 
@@ -4850,7 +4924,7 @@ class PayrollProcessingTests(TestCase):
             start_date=date(2026, 7, 1),
             status="active",
         )
-        Attendance.objects.create(
+        attendance = Attendance.objects.create(
             deployment=deployment,
             site=site,
             shift=shift,
@@ -4862,6 +4936,7 @@ class PayrollProcessingTests(TestCase):
             time_in=shift.start_time,
             time_out=shift.end_time,
         )
+        _fin13b_verify(attendance)
         salary = guard.salary
         salary.update_basic_salary()
 
@@ -4898,7 +4973,7 @@ class PayrollProcessingTests(TestCase):
             status="active",
         )
 
-        Attendance.objects.create(
+        attendance = Attendance.objects.create(
             deployment=deployment,
             site=site,
             shift=shift,
@@ -4910,6 +4985,7 @@ class PayrollProcessingTests(TestCase):
             time_in=shift.start_time,
             time_out=shift.end_time,
         )
+        _fin13b_verify(attendance)
 
         salary = Salary.objects.get(employee=guard)
         expected_recovery = (salary.gross_pay * Decimal("0.33")).quantize(Decimal("0.01"))
@@ -4918,10 +4994,53 @@ class PayrollProcessingTests(TestCase):
         self.assertEqual(salary.advance_recovery, expected_recovery)
         self.assertEqual(salary.net_pay, salary.gross_pay - salary.total_deductions)
 
-        login_test_staff(self.client, "payroll-payslip")
-        response = self.client.get(f"/salaries/{salary.pk}/payslip/")
+        from enterprise.models import Organization
+        from django.test import Client as TestClient
+        from django.contrib.auth import get_user_model
+        # An ordinary staff account needs both tenant-scoped view permissions.
+        reader = get_user_model().objects.create_user(username="payroll-payslip", is_staff=True)
+        self.client.force_login(reader)
+        local_url = f"/salaries/{salary.pk}/payslip/"
+        local_pdf = local_url + "pdf/"
+        for url in (local_url, local_pdf):
+            self.assertEqual(self.client.get(url).status_code, 403)
+        _fin13b_grant(reader, ("view_employee", "view_salary"))
+        foreign_org = Organization.objects.create(
+            code="FIN13E-FOREIGN", name="FIN13E foreign tenant", is_active=True)
+        foreign = Employee.objects.create(
+            organization=foreign_org, first_name="Foreign", last_name="Payslip",
+            date_of_birth=date(1990, 1, 1), gender="M", phone_number="0799000011",
+            email="foreign-payslip@example.test", address="Synthetic",
+            national_id="FIN13E-FOREIGN", hire_date=date(2024, 1, 1),
+            role="guard", status="active")
+        foreign_salary = Salary.objects.get(employee=foreign)
+        foreign_url = f"/salaries/{foreign_salary.pk}/payslip/"
+        before = list(Salary.objects.order_by("pk").values())
+        advances = list(Advance.objects.order_by("pk").values())
+        response = self.client.get(local_url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Payslip")
+        self.assertContains(response, guard.employee_number)
+        self.assertNotContains(response, foreign.employee_number)
+        self.assertIn("no-store", response["Cache-Control"])
+        pdf_response = self.client.get(local_pdf)
+        self.assertEqual(pdf_response.status_code, 200)
+        self.assertEqual(pdf_response["Content-Type"], "application/pdf")
+        self.assertTrue(pdf_response.content.startswith(b"%PDF-"))
+        self.assertIn("no-store", pdf_response["Cache-Control"])
+        for url in (foreign_url, foreign_url + "pdf/"):
+            self.assertEqual(self.client.get(url).status_code, 403)
+            self.assertEqual(self.client.get(url, {"organization_id": guard.organization_id}).status_code, 403)
+        for url in (local_url, local_pdf):
+            self.assertEqual(self.client.get(url, {"organization_id": foreign_org.pk}).status_code, 403)
+            self.assertEqual(self.client.post(url).status_code, 405)
+        unscoped = TestClient()
+        admin = get_user_model().objects.create_superuser(username="fin13e-unscoped-admin", password=None)
+        unscoped.force_login(admin)
+        for url in (local_url, local_pdf):
+            self.assertEqual(unscoped.get(url).status_code, 403)
+        self.assertEqual(list(Salary.objects.order_by("pk").values()), before)
+        self.assertEqual(list(Advance.objects.order_by("pk").values()), advances)
 
     def test_roster_attendance_uses_deployment_guards_for_payroll(self):
         region = Region.objects.create(region_name="Roster Payroll Region")
@@ -4944,7 +5063,7 @@ class PayrollProcessingTests(TestCase):
         )
         deployment.day_guards.add(guard)
 
-        login_test_staff(self.client, "roster-payroll")
+        _fin13b_record_client(self.client, site)
         response = self.client.get(f"/attendance/?site={site.pk}&mark_date=2026-09-18")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, guard.employee_number_name)
@@ -4966,6 +5085,8 @@ class PayrollProcessingTests(TestCase):
         attendance = Attendance.objects.filter(scheduled_guard=guard, date=date(2026, 9, 18)).first()
         self.assertIsNotNone(attendance)
         self.assertTrue(attendance.present)
+        self.assertEqual(attendance.verification_status, "pending")
+        attendance = _fin13b_verify(attendance)
         self.assertTrue(attendance.is_payable_shift)
         salary = Salary.objects.get(employee=guard)
         self.assertEqual(salary.shifts_worked, 1)
@@ -5012,8 +5133,13 @@ class PayrollProcessingTests(TestCase):
         )
 
         salary.recover_advances()
+        self.assertEqual(salary.advance_recovery, Decimal("0.00"))
+        self.assertFalse(advance.recoveries.exists())
+        advance.status = "disbursed"
+        advance.save(update_fields=["status"])
+        salary.recover_advances()
 
-        self.assertEqual(salary.advance_recovery, Decimal("150000.00"))
+        self.assertEqual(salary.advance_recovery, min(advance.amount_requested, salary.advance_recovery_limit))
         self.assertIn(advance, employee.advances.filter(approval_status="approved"))
 
         context = salary_payslip_context(salary)
@@ -5049,6 +5175,7 @@ class PayrollProcessingTests(TestCase):
 class PurchaseOrderLpoReportTests(TestCase):
     def test_lpo_report_renders_supplier_purchase_order(self):
         preparer = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Procurement",
             last_name="Officer",
             date_of_birth=date(1990, 1, 1),
@@ -5107,6 +5234,7 @@ class PurchaseOrderLpoReportTests(TestCase):
 class ProcurementApiTests(TestCase):
     def setUp(self):
         self.preparer = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Api",
             last_name="Officer",
             date_of_birth=date(1990, 1, 1),
@@ -5184,6 +5312,7 @@ class ProcurementApiTests(TestCase):
 class FinancePayoutApiTests(TestCase):
     def setUp(self):
         self.employee = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Payout",
             last_name="Officer",
             date_of_birth=date(1990, 1, 1),
@@ -5274,6 +5403,7 @@ class ProcurementDashboardTests(TestCase):
 class ProcurementApprovalPrefillTests(TestCase):
     def test_dashboard_approve_prefills_pending_requisition(self):
         approver = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Approval",
             last_name="Officer",
             date_of_birth=date(1990, 1, 1),
@@ -5314,6 +5444,7 @@ class ProcurementApprovalPrefillTests(TestCase):
 class ProcurementRequestSaveTests(TestCase):
     def test_request_submission_auto_fills_requester_and_saves(self):
         requester = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Request",
             last_name="Submitter",
             date_of_birth=date(1990, 1, 1),
@@ -5328,6 +5459,7 @@ class ProcurementRequestSaveTests(TestCase):
             status="active",
         )
         approver = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Request",
             last_name="Approver",
             date_of_birth=date(1990, 1, 1),
@@ -5380,6 +5512,7 @@ class ProcurementRequestSaveTests(TestCase):
 class ProcurementNotificationAutomationTests(TestCase):
     def setUp(self):
         self.approver = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Auto",
             last_name="Approver",
             date_of_birth=date(1990, 1, 1),
@@ -5470,6 +5603,7 @@ class ProcurementNotificationAutomationTests(TestCase):
 class SupplierPaymentApprovedAmountTests(TestCase):
     def make_procurement_chain(self):
         approver = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Pay",
             last_name="Approver",
             date_of_birth=date(1990, 1, 1),
@@ -5573,6 +5707,7 @@ class SupplierPaymentApprovedAmountTests(TestCase):
 class SupplierProformaValidationTests(TestCase):
     def test_over_approved_amount_returns_form_error_without_crashing(self):
         approver = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Proforma",
             last_name="Approver",
             date_of_birth=date(1990, 1, 1),
@@ -5916,6 +6051,7 @@ class PasswordManagementTests(TestCase):
     )
     def test_inviting_employee_uses_one_time_password_setup_link(self):
         employee = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Invited",
             last_name="Employee",
             date_of_birth=date(1990, 1, 1),
@@ -5998,6 +6134,7 @@ class PasswordManagementTests(TestCase):
     @patch("webroaster.accounts.send_mail", side_effect=ConnectionRefusedError)
     def test_invitation_smtp_failure_is_reported_without_losing_created_account(self, _send_mail):
         employee = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Mail",
             last_name="Failure",
             date_of_birth=date(1990, 1, 1),
@@ -6035,6 +6172,7 @@ class PasswordManagementTests(TestCase):
         self.staff_user.is_active = True
         self.staff_user.save(update_fields=["is_active"])
         Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Terminated",
             last_name="Staff",
             date_of_birth=date(1990, 1, 1),
@@ -6070,6 +6208,7 @@ class PasswordManagementTests(TestCase):
         self.staff_user.is_active = True
         self.staff_user.save(update_fields=["is_active"])
         employee = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Separated",
             last_name="Staff",
             date_of_birth=date(1990, 1, 1),
@@ -6093,6 +6232,7 @@ class PasswordManagementTests(TestCase):
 
     def test_active_employee_save_does_not_provision_a_user(self):
         employee = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Finance",
             last_name="Access",
             date_of_birth=date(1990, 1, 1),
@@ -6114,6 +6254,7 @@ class PasswordManagementTests(TestCase):
 
     def test_employee_profile_save_preserves_linked_user_access(self):
         employee = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Human",
             last_name="Resources",
             date_of_birth=date(1990, 1, 1),
@@ -6149,6 +6290,7 @@ class PasswordManagementTests(TestCase):
 
     def test_guard_employee_does_not_receive_unrestricted_staff_login(self):
         employee = Employee.objects.create(
+            organization=_fin13_fixture_org(),
             first_name="Guard",
             last_name="NoLogin",
             date_of_birth=date(1990, 1, 1),
@@ -6165,3 +6307,171 @@ class PasswordManagementTests(TestCase):
         )
 
         self.assertFalse(get_user_model().objects.filter(username=employee.employee_number).exists())
+
+
+# FIN.13c.2b.1a: explicit synthetic ownership for legacy regression fixtures.
+# Only test code calls these helpers; no production data or permissions are changed.
+def _fin13_fixture_org():
+    from django.db import connection
+    from enterprise.models import Organization
+    import re
+    name = str(connection.settings_dict["NAME"])
+    if not connection.in_atomic_block or not (
+        re.fullmatch(r"s360_fin13_t_[a-f0-9]{12}", name) or name.startswith("test_")
+    ):
+        raise RuntimeError("FIN13 fixture outside a transactional test database")
+    org, created = Organization.objects.get_or_create(
+        code="FIN13-REGRESSION",
+        defaults={"name": "FIN13 synthetic regression tenant", "is_active": True},
+    )
+    if org.name != "FIN13 synthetic regression tenant" or not org.is_active:
+        raise RuntimeError("Unexpected synthetic regression tenant")
+    return org
+
+
+def _fin13_owned_payroll_kwargs(model):
+    # Fail closed if Django model ownership is not exposed by the live ORM.
+    from enterprise.models import Organization
+    field = model._meta.get_field("organization")
+    if not field.many_to_one or field.related_model is not Organization:
+        raise RuntimeError("Unexpected payroll ownership field: " + model._meta.label)
+    return {"organization": _fin13_fixture_org()}
+
+
+def _fin13_scoped_fixture(client, codenames):
+    from django.contrib.auth import get_user_model, SESSION_KEY
+    from django.contrib.auth.models import Group, Permission
+    from django.utils import timezone
+    from enterprise.models import EnterpriseRole, UserScopeGrant, Organization
+    from enterprise.authorization import authorize
+    org = _fin13_fixture_org()
+    user = get_user_model().objects.get(pk=client.session[SESSION_KEY])
+    # Dedicated synthetic independent grantor only. No global role memberships
+    # or direct permissions are added to the user being tested.
+    grantor = get_user_model().objects.create_superuser(
+        username="fin13-fixture-grantor", password=None,
+    )
+    group = Group.objects.create(name="SECURE360 | FIN13 regression scope")
+    role = EnterpriseRole(group=group, display_name="FIN13 regression scope", is_active=True)
+    role.full_clean()
+    role.save()
+    permissions = list(Permission.objects.filter(
+        content_type__app_label="webroaster", codename__in=codenames,
+    ))
+    if {p.codename for p in permissions} != set(codenames) or len(permissions) != len(codenames):
+        raise RuntimeError("Expected permission catalog missing")
+    role.permissions.set(permissions)
+    grant = UserScopeGrant(
+        user=user, role=group, organization=org, valid_from=timezone.now(),
+        granted_by=grantor, grant_reason="FIN13 isolated synthetic regression fixture", is_active=True,
+    )
+    grant.full_clean()
+    grant.save()
+    outsider = Organization.objects.create(
+        code="FIN13-OUTSIDE", name="FIN13 unrelated synthetic tenant", is_active=True,
+    )
+    for codename in codenames:
+        perm = "webroaster." + codename
+        if not authorize(user=user, permission=perm, organization_id=org.pk).allowed:
+            raise RuntimeError("Scoped permission fixture not accepted: " + perm)
+        if authorize(user=user, permission=perm, organization_id=outsider.pk).allowed:
+            raise RuntimeError("Cross-tenant permission unexpectedly accepted: " + perm)
+    if "view_asset" in codenames:
+        from webroaster.models import Asset
+        from enterprise.tenant_queries import scoped_business_queryset
+        local = Asset.objects.create(organization=org, asset_type="equipment",
+                                     asset_name="FIN13 in-scope asset", quantity=1)
+        remote = Asset.objects.create(organization=outsider, asset_type="equipment",
+                                      asset_name="FIN13 unrelated asset", quantity=1)
+        scoped = scoped_business_queryset(user=user, model=Asset, action="view")
+        if not scoped.filter(pk=local.pk).exists() or scoped.filter(pk=remote.pk).exists():
+            raise RuntimeError("Tenant-scoped asset query failed")
+
+# FIN.13c.2b.1b: independently verified, organization-scoped synthetic actors.
+def _fin13b_grant(user, permissions):
+    from django.contrib.auth import get_user_model
+    from django.contrib.auth.models import Group, Permission
+    from django.utils import timezone
+    from enterprise.models import EnterpriseRole, Organization, UserScopeGrant
+    from enterprise.authorization import authorize
+    from uuid import uuid4
+    org = _fin13_fixture_org()
+    suffix = uuid4().hex[:12]
+    grantor = get_user_model().objects.create_superuser(username="fin13-grant-" + suffix, password=None)
+    group = Group.objects.create(name="SECURE360 | FIN13 scope " + suffix)
+    role = EnterpriseRole(group=group, display_name=group.name, is_active=True)
+    role.full_clean()
+    role.save()
+    rows = list(Permission.objects.filter(content_type__app_label="webroaster", codename__in=permissions))
+    if {row.codename for row in rows} != set(permissions):
+        raise RuntimeError("Scoped permission catalog mismatch")
+    role.permissions.set(rows)
+    grant = UserScopeGrant(user=user, role=group, organization=org, valid_from=timezone.now(),
+        granted_by=grantor, grant_reason="FIN13 isolated regression", is_active=True)
+    grant.full_clean()
+    grant.save()
+    outsider = Organization.objects.create(code="F13-" + suffix, name="Unrelated synthetic tenant", is_active=True)
+    for name in permissions:
+        assert authorize(user=user, permission="webroaster." + name, organization_id=org.pk).allowed
+        assert not authorize(user=user, permission="webroaster." + name, organization_id=outsider.pk).allowed
+    return grantor
+
+def _fin13b_owned_site(site):
+    from webroaster.models import Client
+    org = _fin13_fixture_org()
+    if site.client_id is None:
+        site.client = Client.objects.create(organization=org, client_name="FIN13 Site " + str(site.pk),
+            contact_person="Synthetic", phone_number="0700000000", email="client@example.test", address="Synthetic")
+        site.save(update_fields=["client"])
+    if site.client.organization_id != org.pk:
+        raise RuntimeError("Incorrect site ownership")
+    return org
+
+def _fin13b_actor(site, permissions):
+    from datetime import date
+    from uuid import uuid4
+    from django.contrib.auth import get_user_model
+    from django.contrib.auth.models import Group
+    from enterprise.identity_services import verify_employee_identity
+    from webroaster.models import Employee
+    org = _fin13b_owned_site(site)
+    suffix = uuid4().hex[:12]
+    employee = Employee.objects.create(organization=org, first_name="FIN13", last_name="Verifier",
+        date_of_birth=date(1990,1,1), gender="M", phone_number="0700000000",
+        email=suffix+"@example.test", address="Synthetic", national_id="F13-"+suffix,
+        role="manager", position="operations_officer", department="operations",
+        hire_date=date(2020,1,1), status="active")
+    user = get_user_model().objects.create_user(username="fin13-actor-"+suffix,
+        email=employee.email, password=None, is_staff=True)
+    group, _ = Group.objects.get_or_create(name="Operations Manager")
+    user.groups.add(group)
+    site.guards.add(employee)
+    grantor = _fin13b_grant(user, permissions)
+    verify_employee_identity(actor=grantor, employee_id=employee.pk, user_id=user.pk,
+        reason="Independent synthetic regression identity")
+    return user
+
+def _fin13b_verify(attendance):
+    from django.core.exceptions import PermissionDenied
+    from webroaster.secure_attendance_services import verify_scoped_attendance
+    from django.contrib.auth import get_user_model
+    org = _fin13b_owned_site(attendance.site)
+    user = _fin13b_actor(attendance.site, ("view_attendance", "change_attendance"))
+    # An unrelated active staff account must not be able to verify.
+    from uuid import uuid4
+    unauthorized = get_user_model().objects.create_user(username="denied-"+uuid4().hex[:12], is_staff=True)
+    try:
+        verify_scoped_attendance(user=unauthorized, organization_id=org.pk, attendance_id=attendance.pk)
+    except PermissionDenied:
+        pass
+    else:
+        raise AssertionError("Unscoped actor verified attendance")
+    result = verify_scoped_attendance(user=user, organization_id=org.pk, attendance_id=attendance.pk)
+    assert result.verification_status == "verified"
+    assert result.verified_by_id not in (result.employee_id, result.scheduled_guard_id, result.attended_guard_id)
+    return result
+
+def _fin13b_record_client(client, site):
+    user = _fin13b_actor(site, ("view_attendance", "add_attendance", "change_attendance"))
+    client.force_login(user)
+    return user

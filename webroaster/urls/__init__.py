@@ -4,6 +4,7 @@ from webroaster.finance_reports import finance_reports
 from django.urls import path
 
 from webroaster import accounts, finance, hr, operations, public, records, views
+from webroaster import hr_payroll_views, hr_payroll_attendance
 from webroaster.hr_reports import hr_reports
 
 app_name = "webroaster"
@@ -32,6 +33,8 @@ urlpatterns = [
     path("careers/", public.careers, name="careers"),
     path("careers/<int:pk>/", public.job_detail, name="job_detail"),
     path("hr/reports/", hr_reports, name="hr_reports"),
+    path("hr/payroll/workflow/", hr_payroll_views.workflow, name="hr_payroll_workflow"),
+    path("hr/payroll/profiles/", hr_payroll_views.profiles, name="hr_payroll_profiles"),
     path("dashboard/", staff_required(views.home), name="home"),
     path("site-contract-dashboard/", staff_required(records.site_contract_dashboard), name="site_contract_dashboard"),
     path("staff/password-management/", staff_required(accounts.password_management), name="password_management"),
@@ -40,6 +43,7 @@ urlpatterns = [
     path("deployments/upload-roster/", staff_required(operations.duty_roster_upload), name="duty_roster_upload"),
     path("deployments/export-roster/", staff_required(operations.duty_roster_export), name="duty_roster_export"),
     path("deployments/supervisor-checklist/", staff_required(operations.supervisor_checklist), name="supervisor_checklist"),
+    path("attendance/verify-queue/", hr_payroll_attendance.verification_queue, name="hr_payroll_verify_queue"),
     path("attendance/query/", staff_required(operations.attendance_query), name="attendance_query"),
     path("contracts/<int:pk>/report/", staff_required(operations.contract_report), name="contract_report"),
     path("contracts/reports/", staff_required(operations.contract_management_report), name="contract_management_report"),

@@ -1,0 +1,17 @@
+{% extends "webroaster/base.html" %}
+{% block content %}
+<div class="container-fluid py-3">
+    <a class="text-decoration-none" href="{% url 'secure360_administration:overview' %}">Administration</a>
+    <div class="d-flex justify-content-between align-items-center mt-3"><h1 class="h2">{{ title }}</h1>{% if management_url %}<a class="btn btn-outline-primary" href="{{ management_url }}">Open existing management</a>{% endif %}</div>
+    <div class="card mt-3"><div class="table-responsive"><table class="table table-vcenter card-table table-striped"><thead><tr>
+        {% for header in headers %}<th>{{ header }}</th>{% endfor %}
+    </tr></thead><tbody>
+        {% for row in page %}<tr>{% for value in row %}<td>{% if value is True %}Yes{% elif value is False %}No{% else %}{{ value|default_if_none:"-" }}{% endif %}</td>{% endfor %}</tr>
+        {% empty %}<tr><td colspan="{{ headers|length }}">No authorized records.</td></tr>{% endfor %}
+    </tbody></table></div><div class="card-footer d-flex justify-content-between align-items-center">
+        <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+        <div>{% if page.has_previous %}<a class="btn btn-sm" href="?page={{ page.previous_page_number }}">Previous</a>{% endif %}
+        {% if page.has_next %}<a class="btn btn-sm" href="?page={{ page.next_page_number }}">Next</a>{% endif %}</div>
+    </div></div>
+</div>
+{% endblock %}

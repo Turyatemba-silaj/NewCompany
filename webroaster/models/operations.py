@@ -1,4 +1,4 @@
-﻿from datetime import datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 import re
 from django.conf import settings
@@ -12,6 +12,15 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 
 class Client(models.Model):
     """Manages NewCompany clients."""
+    organization = models.ForeignKey(
+        "enterprise.Organization",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_index=True,
+    )
+
     client_id = models.AutoField(primary_key=True)
     client_name = models.CharField(max_length=255)
     contact_person = models.CharField(max_length=255)
@@ -597,6 +606,15 @@ class Shift(models.Model):
 
 class Asset(models.Model):
     """Stores all company-owned assets in inventory."""
+    organization = models.ForeignKey(
+        "enterprise.Organization",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_index=True,
+    )
+
     LOW_STOCK_THRESHOLD = 10
     STOCK_CONSUMING_ASSIGNMENT_STATUSES = ("assigned", "lost", "damaged")
 
@@ -1589,6 +1607,20 @@ class Attendance(models.Model):
                 yield employee
 
     def save(self, *args, **kwargs):
+        from django.core.exceptions import PermissionDenied
+
+        if self.verification_status == "verified":
+            raise PermissionDenied(
+                "Use the scoped attendance verification service."
+            )
+
+        if self.pk and type(self).objects.filter(
+            pk=self.pk,
+            verification_status="verified",
+        ).exists():
+            raise PermissionDenied(
+                "Verified attendance is immutable."
+            )
         if self.present and self.attended_guard_id is None:
             self.attended_guard = self.scheduled_guard
         if self.attended_guard_id:
@@ -1762,12 +1794,6 @@ class GuardPresenceVerification(models.Model):
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)
-        if self.attendance_id and self.status == "present":
-            self.attendance.verification_method = self.verification_method
-            self.attendance.verification_status = "verified"
-            self.attendance.verified_by = self.supervisor_visit.supervisor
-            self.attendance.verified_at = self.verified_at
-            self.attendance.save(update_fields=["verification_method", "verification_status", "verified_by", "verified_at", "updated_at"])
 
     def __str__(self):
         return f"{self.guard} - {self.site} - {self.status}"

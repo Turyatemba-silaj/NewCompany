@@ -1,0 +1,10 @@
+{% extends "webroaster/base.html" %}
+{% block title %}Payment operation not completed | SECURE360{% endblock %}
+{% block content %}
+<div class="container py-3">
+  <div class="card card-body"><h1>Payment operation not completed</h1>
+    <p>The request could not be completed. Review the current batch status, permitted role, destination verification or bank evidence before trying again. No partial payment change has been committed by this request.</p>
+    <a class="btn btn-primary" href="{{ return_url }}">Return to payment workspace</a>
+  </div>
+</div>
+{% endblock %}

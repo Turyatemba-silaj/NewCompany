@@ -19,15 +19,44 @@ from .forms import PayrollForm
 from .models import PayrollPayment, PayrollPaymentLine, PayrollRunLine, PayrollWorkflow, SalaryForPeriod
 from .views import allowed, check, lock_accounts
 
-WORKFLOW_ROLES = ("Finance Officer", "Finance Manager", "Head of Finance", "Cashier")
+from enterprise.authorization import authorize
+from enterprise.tenant_writes import _lock_authorization
+from .tenant_security import require_active_staff, require_account_permission
+
+
+def require_payroll_scope(user, run, action="view"):
+    require_active_staff(user)
+
+    organization_id = run.organization_id
+
+    if not organization_id:
+        raise PermissionDenied("Payroll organization required.")
+
+    if run.period.organization_id != organization_id:
+        raise PermissionDenied("Payroll ownership mismatch.")
+
+    decision = authorize(
+        user=user,
+        permission=f"webroaster.{action}_payrollrun",
+        organization_id=organization_id,
+    )
+
+    if not decision.allowed:
+        raise PermissionDenied("Payroll scope authorization denied.")
+
+    return organization_id
+
+
+HR_PAYROLL_ROLE = "Human Resources"
+WORKFLOW_ROLES = (HR_PAYROLL_ROLE, "Finance Officer", "Finance Manager", "Head of Finance", "Cashier")
 TRANSITIONS = {
-    "submit": ("Finance Officer", "calculated", "submitted", "calculated"),
-    "verify": ("Finance Manager", "submitted", "verified", "reviewed"),
+    "submit": (HR_PAYROLL_ROLE, "calculated", "submitted", "calculated"),
+    "verify": (HR_PAYROLL_ROLE, "submitted", "verified", "reviewed"),
     "approve": ("Head of Finance", "verified", "approved", "approved"),
     "pay": ("Cashier", "approved", "paid", "paid"),
-    "return_verification": ("Finance Manager", "submitted", "calculated", "calculated"),
+    "return_verification": (HR_PAYROLL_ROLE, "submitted", "calculated", "calculated"),
     "return_approval": ("Head of Finance", "verified", "calculated", "calculated"),
-    "recalculate": ("Finance Officer", "calculated", "calculated", "calculated"),
+    "recalculate": (HR_PAYROLL_ROLE, "calculated", "calculated", "calculated"),
 }
 
 
@@ -71,10 +100,19 @@ def period_matches(salary, start, end):
 
 def calculate(workflow, salaries):
     run = workflow.run
+    if (workflow.stage != "calculated" or run.status != "calculated"
+            or run.period.status in {"approved", "paid", "locked"}):
+        raise ValidationError("Only a calculated, unapproved payroll can be calculated.")
     start, end = run.period.start_date, run.period.end_date
     lines = []
     for salary in salaries:
         employee = salary.employee
+        if (employee.role == "supervisor"
+                and employee.supervisor_pay_basis_effective_from
+                and start < employee.supervisor_pay_basis_effective_from):
+            raise ValidationError(f"{employee.employee_number}: payroll predates the current pay profile; historical review required.")
+        if employee.uses_fixed_monthly_salary and salary.pay_period != "monthly":
+            raise ValidationError(f"{employee.employee_number}: fixed monthly salary requires a monthly pay period.")
         if not period_matches(salary, start, end):
             raise ValidationError(f"{employee.employee_number}: payroll dates do not match the salary pay frequency.")
         if employee.hire_date and employee.hire_date > end:
@@ -122,8 +160,12 @@ def locked_salaries(ids):
 def index(request):
     check(request.user, *WORKFLOW_ROLES)
     form = RunForm(request.POST or None)
+    form.fields["salaries"].queryset = Salary.objects.none()
     if request.method == "POST":
-        check(request.user, "Finance Officer")
+        check(request.user, HR_PAYROLL_ROLE)
+        raise PermissionDenied(
+            "Organization-scoped payroll creation is not yet enabled."
+        )
         if form.is_valid():
             try:
                 with transaction.atomic():
@@ -154,13 +196,31 @@ def index(request):
             except IntegrityError:
                 form.add_error(None, "A record changed during setup. Reload the queue and try again.")
     queue = PayrollWorkflow.objects.select_related("run__period").order_by("-pk")
+
+    require_active_staff(request.user)
+
+    permitted = [
+        organization_id
+        for organization_id in queue.exclude(
+            run__organization_id__isnull=True
+        ).values_list(
+            "run__organization_id", flat=True
+        ).distinct()
+        if authorize(
+            user=request.user,
+            permission="webroaster.view_payrollrun",
+            organization_id=organization_id,
+        ).allowed
+    ]
+
+    queue = queue.filter(run__organization_id__in=permitted)
     selected = request.GET.get("stage")
     query = request.GET.copy()
     query.pop("page", None)
     if selected in dict(PayrollWorkflow._meta.get_field("stage").choices):
         queue = queue.filter(stage=selected)
     return render(request, "banking/payroll_workflow.html", {
-        "form": form, "can_create": allowed(request.user, "Finance Officer"),
+        "form": form, "can_create": False,
         "page": Paginator(queue, 30).get_page(request.GET.get("page")),
         "stages": PayrollWorkflow._meta.get_field("stage").choices, "selected": selected,
         "my_stages": [stage for action, (role, stage, _, _) in TRANSITIONS.items()
@@ -169,21 +229,36 @@ def index(request):
     })
 
 
+def visible_forward_actions(user, workflow):
+    """Presentation only; fin13e_action and action recheck every mutation."""
+    if not authorize(user=user, permission="webroaster.change_payrollrun",
+                     organization_id=workflow.run.organization_id).allowed:
+        return []
+    actions = [
+        name for name, (role, stage, _, _) in TRANSITIONS.items()
+        if name in {"submit", "verify", "approve"} and workflow.stage == stage and allowed(user, role)
+    ]
+    if any(name in actions for name in ("verify", "approve")):
+        submission = workflow.events.filter(action="submit").order_by("-pk").first()
+        if (submission is None or workflow.events.filter(actor=user, action="calculate").exists()
+                or workflow.events.filter(pk__gte=submission.pk, actor=user,
+                                          action__in=["submit", "verify", "approve"]).exists()):
+            actions = [name for name in actions if name not in {"verify", "approve"}]
+    return actions
+
+
 @login_required
 def detail(request, pk):
     check(request.user, *WORKFLOW_ROLES)
     workflow = get_object_or_404(PayrollWorkflow.objects.select_related("run__period"), pk=pk)
-    actions = [
-        name for name, (role, stage, _, _) in TRANSITIONS.items()
-        if workflow.stage == stage and allowed(request.user, role)
-    ]
+    require_payroll_scope(request.user, workflow.run)
     return render(request, "banking/payroll_workflow_detail.html", {
-        "workflow": workflow, "run": workflow.run,
-        "actions": [name for name in actions if name != "approve"],
+        "workflow": workflow, "run": workflow.run, "active_model": "payroll",
+        "actions": visible_forward_actions(request.user, workflow),
         "lines": workflow.lines.select_related("salary__employee").order_by("salary__employee__employee_number"),
         "history": workflow.events.order_by("-created", "-pk"),
-        "payment_form": BankPaymentForm() if "pay" in actions else None,
-        "can_bank": allowed(request.user, "Finance Officer", "Head of Finance"),
+        "payment_form": None,
+        "can_bank": False,
     })
 
 
@@ -194,21 +269,35 @@ def reconciliation(request, pk):
         PayrollWorkflow.objects.select_related("run__period"),
         pk=pk,
     )
+    require_payroll_scope(request.user, workflow.run)
     lines = list(
         workflow.lines.select_related("salary__employee")
         .order_by("salary__employee__employee_number")
     )
     employee_ids = {line.salary.employee_id for line in lines}
     attendance_by_employee = {employee_id: [] for employee_id in employee_ids}
+    organization_id = workflow.run.organization_id
+    from webroaster.historical_payroll_services import historical_attendance_rows
+    sealed = historical_attendance_rows(
+        organization_id=organization_id,
+        start_date=workflow.period_start, end_date=workflow.period_end,
+    )
+    eligible_ids = {pk for pk, worker, scheduled, actual, day, category, present in sealed
+                    if present and actual == worker and actual in employee_ids}
     attendances = Attendance.objects.filter(
         date__range=(workflow.period_start, workflow.period_end),
+    ).filter(
+        Q(site__client__organization_id=organization_id) | Q(pk__in=eligible_ids),
+    ).filter(
+        Q(scheduled_guard__isnull=True) | Q(scheduled_guard__organization_id=organization_id),
+        Q(attended_guard__isnull=True) | Q(attended_guard__organization_id=organization_id),
     ).filter(
         Q(scheduled_guard_id__in=employee_ids) | Q(attended_guard_id__in=employee_ids),
     ).select_related(
         "scheduled_guard", "attended_guard", "site", "shift",
     ).order_by("date", "shift__shift_type", "attendance_id")
     for attendance in attendances:
-        attendance.currently_payable = attendance.is_payable_shift
+        attendance.currently_payable = attendance.pk in eligible_ids
         employee_ids_for_record = {
             employee_id for employee_id in (
                 attendance.scheduled_guard_id, attendance.attended_guard_id,
@@ -226,6 +315,8 @@ def reconciliation(request, pk):
             attendance.payable_for_employee = bool(
                 attendance.attended_guard_id == employee.pk
                 and attendance.currently_payable
+                and not employee.uses_fixed_monthly_salary
+                and attendance.date not in payable_keys
             )
             attendance.exceptions = []
             if not attendance.present:
@@ -250,10 +341,14 @@ def reconciliation(request, pk):
             if attendance.remarks:
                 attendance.exceptions.append(attendance.remarks)
             if attendance.payable_for_employee:
-                payable_keys.add((
-                    attendance.date,
-                    attendance.shift.shift_type if attendance.shift_id else None,
-                ))
+                payable_keys.add(attendance.date)
+            elif (
+                attendance.currently_payable
+                and attendance.attended_guard_id == employee.pk
+                and not employee.uses_fixed_monthly_salary
+                and attendance.date in payable_keys
+            ):
+                attendance.exceptions.append("Additional verified shift; daily wage already counted")
 
         line.current_payable_shifts = len(payable_keys)
         line.shifts_snapshot_available = line.payable_shifts is not None
@@ -271,7 +366,7 @@ def reconciliation(request, pk):
             line.exceptions.append(
                 f"{attendance_exception_count} attendance record(s) have exceptions; expand the records"
             )
-        if employee.role in {"guard", "supervisor"} and not records:
+        if employee.role in {"guard", "supervisor"} and not employee.uses_fixed_monthly_salary and not records:
             line.exceptions.append("No attendance records for this period")
         if line.payable_shifts is None:
             line.exceptions.append("Payable-shift snapshot unavailable for this run")
@@ -290,28 +385,21 @@ def reconciliation(request, pk):
                 f"Rate changed since calculation (UGX {line.rate} to UGX {line.current_rate})"
             )
 
-    actions = [
-        name for name, (role, stage, _, _) in TRANSITIONS.items()
-        if workflow.stage == stage and allowed(request.user, role)
-    ]
     return render(request, "banking/payroll_reconciliation.html", {
         "workflow": workflow,
         "run": workflow.run,
+        "active_model": "payroll",
         "lines": lines,
-        "can_approve": "approve" in actions,
+        "can_approve": "approve" in visible_forward_actions(request.user, workflow),
     })
 
 
 def record_payment(workflow, values):
-    payment = PayrollPayment.objects.create(
-        run=workflow.run, account=values["account"], date=values["date"], reference=values["reference"],
-        amount=workflow.run.total_net, mode=values["mode"],
+    from django.core.exceptions import PermissionDenied
+    raise PermissionDenied(
+        "Direct payroll payment is disabled. "
+        "Use evidence-based payment batch settlement."
     )
-    if payment.mode == "lines":
-        PayrollPaymentLine.objects.bulk_create([
-            PayrollPaymentLine(payment=payment, salary_id=line.salary_id, amount=line.net)
-            for line in workflow.lines.filter(net__gt=0)
-        ])
 
 
 @login_required
@@ -325,10 +413,34 @@ def action(request, pk):
     note = request.POST.get("note", "").strip()
     try:
         with transaction.atomic():
+            initial = get_object_or_404(
+                PayrollWorkflow.objects.select_related("run__period"),
+                pk=pk,
+            )
+
+            organization_id = require_payroll_scope(
+                request.user, initial.run, "change"
+            )
+
+            actor, organization = _lock_authorization(
+                user=request.user,
+                model=PayrollRun,
+                action="change",
+                organization_id=organization_id,
+            )
+
+            require_active_staff(actor)
+            check(actor, role)
+
             if operation == "pay":
                 lock_accounts()
             workflow = get_object_or_404(PayrollWorkflow.objects.select_for_update(), pk=pk)
             run = PayrollRun.objects.select_for_update().get(pk=workflow.run_id)
+
+            if run.organization_id != organization.pk:
+                raise PermissionDenied("Payroll ownership changed.")
+
+            require_payroll_scope(actor, run, "change")
             if workflow.stage != expected:
                 raise ValidationError("The run has already moved to another stage.")
             expected_status = {"calculated": "calculated", "submitted": "calculated", "verified": "reviewed", "approved": "approved"}[expected]
@@ -343,6 +455,10 @@ def action(request, pk):
             if operation in {"verify", "approve", "pay"}:
                 current_cycle = workflow.events.order_by("-pk")
                 submission = current_cycle.filter(action="submit").first()
+                if (operation in {"verify", "approve"} and current_cycle.filter(
+                    actor=actor, action="calculate",
+                ).exists()):
+                    raise ValidationError("The payroll preparer cannot independently verify or approve the same run.")
                 if submission is None or current_cycle.filter(
                     pk__gte=submission.pk, actor=request.user, action__in=["submit", "verify", "approve"],
                 ).exists():
@@ -356,18 +472,120 @@ def action(request, pk):
                     {line.salary_id for line in lines} != set(run.salaries.values_list("pk", flat=True))
                 ):
                     raise ValidationError("The ERP salary list or totals differ from the saved calculation.")
+            if operation in {"submit", "verify", "approve"}:
+                # Old calculated/submitted runs with a changed payable-day count must
+                # stop for controlled reconciliation; never silently rewrite snapshots.
+                for line in workflow.lines.select_related("salary__employee").order_by("pk"):
+                    salary = line.salary
+                    employee = salary.employee
+                    if employee.organization_id != organization_id:
+                        raise PermissionDenied("Foreign payroll member.")
+                    if (employee.role == "supervisor"
+                            and employee.supervisor_pay_basis_effective_from
+                            and workflow.period_start < employee.supervisor_pay_basis_effective_from):
+                        raise ValidationError("Payroll predates the current supervisor pay profile.")
+                    expected_days = (salary.attendance_shift_count(
+                        start_date=workflow.period_start, end_date=workflow.period_end,
+                    ) if salary.is_attendance_paid_employee() else 0)
+                    if line.payable_shifts is None or line.payable_shifts != expected_days:
+                        raise ValidationError("Payroll payable days differ from the verified snapshot. Controlled reconciliation required.")
+                    if line.rate is None or line.rate != salary.daily_rate:
+                        raise ValidationError("Payroll rate differs from the saved snapshot. Controlled reconciliation required.")
             if operation == "pay":
                 form = BankPaymentForm(request.POST)
                 if not form.is_valid():
                     raise ValidationError("Enter a valid bank account, payment date, reference and payment mode.")
+                account = form.cleaned_data["account"]
+
+                if account.organization_id != organization.pk:
+                    raise PermissionDenied("Foreign payroll bank account.")
+
+                require_account_permission(
+                    user=actor,
+                    account=account,
+                    action="change",
+                )
+
                 record_payment(workflow, form.cleaned_data)
             workflow.stage = next_stage
             workflow.save(update_fields=["stage"])
             PayrollRun.objects.filter(pk=run.pk).update(status=run_status)
-            event(workflow, request.user, operation, note)
+            require_payroll_scope(actor, run, "change")
+            event(workflow, actor, operation, note)
         messages.success(request, workflow.get_stage_display())
     except ValidationError as exc:
         messages.error(request, " ".join(exc.messages))
     except IntegrityError:
         messages.error(request, "The payroll record changed. Reload and review its current stage.")
     return redirect("banking:workflow_detail", pk=pk)
+
+
+# FIN.13c.2b.1e: narrowly scoped candidate routes, no creation/export/payment.
+def _fin13e_workflow_gate(request, pk, *, mutation=False):
+    from webroaster.scoped_attendance_views import lock_scope
+
+    require_active_staff(request.user)
+    check(request.user, *WORKFLOW_ROLES)
+    if type(pk) is not int or pk <= 0:
+        raise PermissionDenied("Payroll workflow unavailable.")
+    owner = PayrollWorkflow.objects.filter(pk=pk).values_list(
+        "run__organization_id", flat=True).first()
+    if not owner:
+        raise PermissionDenied("Payroll workflow unavailable.")
+    permissions = ("webroaster.view_payrollrun", "webroaster.view_employee", "webroaster.view_salary")
+    if mutation:
+        permissions += ("webroaster.change_payrollrun",)
+    if not all(authorize(user=request.user, permission=p, organization_id=owner).allowed
+               for p in permissions):
+        raise PermissionDenied("Payroll workflow unavailable.")
+    lock_scope(request.user, owner, permissions)
+    workflow = PayrollWorkflow.objects.select_for_update().filter(pk=pk, run__organization_id=owner).first()
+    if workflow is None:
+        raise PermissionDenied("Payroll workflow unavailable.")
+    run = PayrollRun.objects.select_for_update().get(pk=workflow.run_id)
+    if require_payroll_scope(request.user, run, "change" if mutation else "view") != owner:
+        raise PermissionDenied("Payroll ownership changed.")
+    if workflow.lines.exclude(salary__employee__organization_id=owner).exists():
+        raise PermissionDenied("Payroll snapshot ownership mismatch.")
+    if run.salaries.exclude(employee__organization_id=owner).exists():
+        raise PermissionDenied("Payroll membership ownership mismatch.")
+    if set(workflow.lines.values_list("salary_id", flat=True)) != set(run.salaries.values_list("pk", flat=True)):
+        raise PermissionDenied("Payroll membership and snapshots differ.")
+    return workflow
+
+
+from django.views.decorators.cache import never_cache as _fin13e_never_cache
+from django.views.decorators.http import require_safe as _fin13e_require_safe
+from django.views.decorators.csrf import csrf_protect as _fin13e_csrf_protect
+
+@_fin13e_never_cache
+@login_required
+@_fin13e_require_safe
+@transaction.atomic
+def fin13e_detail(request, pk):
+    _fin13e_workflow_gate(request, pk)
+    return detail(request, pk)
+
+
+@_fin13e_never_cache
+@login_required
+@_fin13e_require_safe
+@transaction.atomic
+def fin13e_reconciliation(request, pk):
+    _fin13e_workflow_gate(request, pk)
+    return reconciliation(request, pk)
+
+
+@_fin13e_never_cache
+@login_required
+@_fin13e_csrf_protect
+@require_POST
+@transaction.atomic
+def fin13e_action(request, pk):
+    # Only the forward non-payment transitions reviewed in this stage.
+    if (request.FILES or request.GET or set(request.POST) - {"action", "note", "csrfmiddlewaretoken"}
+            or any(len(values) != 1 for _, values in request.POST.lists())
+            or request.POST.getlist("action") not in (["submit"], ["verify"], ["approve"])):
+        raise PermissionDenied("Payroll operation requires separate integration.")
+    _fin13e_workflow_gate(request, pk, mutation=True)
+    return action(request, pk)

@@ -1,0 +1,112 @@
+{% load banking_access %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payroll | SECURE360</title>
+<style>
+:root{color-scheme:light;--bg:#edf2f6;--paper:#fff;--ink:#142033;--muted:#617183;--line:#dce4eb;--teal:#11796f;--blue:#2563eb;--green:#188653;--red:#b33939;--amber:#b97724}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);font-size:14px;line-height:1.5}a{color:inherit}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #93c5fd;outline-offset:2px}
+.shell{max-width:1520px;margin:auto;padding:24px clamp(14px,2.8vw,36px) 34px}.header{background:#f9fbfc;border-bottom:1px solid var(--line)}.header-inner{max-width:1520px;margin:auto;padding:15px clamp(14px,2.8vw,36px);display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{font-weight:800;color:#17364e;text-decoration:none;letter-spacing:.02em}.user{font-size:12px;color:var(--muted)}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 8px #20364b08;margin-bottom:16px;min-width:0}.pad{padding:20px}.titlebar,.section-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.eyebrow{font-size:11px;color:#315d96;text-transform:uppercase;font-weight:650;letter-spacing:.04em;margin:0 0 2px}.titlebar h1{font-size:25px;line-height:1.2;font-weight:650;margin:0}.section-head h2{font-size:18px;line-height:1.3;margin:0 0 3px;font-weight:750}.muted{color:var(--muted);margin:0;font-size:12px}.actions{display:flex;gap:7px;flex-wrap:wrap;align-items:center}.btn{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;min-height:38px;padding:9px 12px;border:1px solid #d7e0e7;background:#fff;color:var(--ink);border-radius:6px;text-decoration:none;font-size:12px;font-weight:600;cursor:pointer}.btn:hover{background:#eef4f6}.btn.primary{background:var(--teal);color:white;border-color:var(--teal)}.btn.primary:hover{background:#09665e}
+.period-form{display:grid;grid-template-columns:minmax(170px,1.2fr) minmax(135px,1fr) minmax(130px,1fr) minmax(130px,1fr) auto;align-items:end;gap:12px}.control label{font-size:12px;font-weight:650;display:block;margin:0 0 5px}.control select,.control input{width:100%;border:1px solid #ced9e1;border-radius:6px;padding:10px 9px;background:#fff;color:var(--ink);min-height:40px;font:inherit}.period-selected{margin:14px 0 0;color:var(--muted);font-size:12px}.period-selected strong{color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 16px}.kpi{border:1px solid var(--line);border-top:4px solid var(--accent,var(--blue));background:white;border-radius:8px;min-width:0;padding:12px 15px 14px;box-shadow:0 2px 8px #20364b08}.kpi-label{font-size:11px;text-transform:uppercase;letter-spacing:.025em;color:var(--muted);font-weight:650}.kpi-value{font-weight:800;font-size:clamp(18px,2vw,25px);font-variant-numeric:tabular-nums;line-height:1.25;overflow-wrap:anywhere;margin:7px 0 3px}.kpi p{margin:0;font-size:11px;color:var(--muted)}.kpi.teal{--accent:var(--teal)}.kpi.green{--accent:var(--green)}.kpi.red{--accent:var(--red)}.kpi.amber{--accent:var(--amber)}
+.panels{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:14px;align-items:start}.panel-table .section-head{padding:16px 16px 13px}.table-scroll{overflow-x:auto;padding:0 14px 14px}.table-scroll table{width:100%;border-spacing:0;border-collapse:separate;font-size:12px}.table-scroll thead th{color:#314d61;font-size:10px;font-weight:650;text-transform:uppercase;background:#edf3f7;text-align:left;letter-spacing:.025em;padding:10px 9px;border-bottom:1px solid #dbe5eb;white-space:nowrap}.table-scroll tbody td{padding:12px 9px;border-bottom:1px solid #e4e9ef;vertical-align:top}.table-scroll tbody tr:nth-child(even){background:#fafcfd}.table-scroll tbody tr:last-child td{border-bottom:none}.table-scroll tbody tr:hover{background:#f0f7fa}.table-scroll .number{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.table-scroll .employee{min-width:150px;font-weight:600}.table-scroll .review{min-width:130px;max-width:260px;color:var(--muted)}.table-scroll .empty{padding:18px;text-align:center;color:var(--muted)}.table-scroll .nowrap{white-space:nowrap}.pill{display:inline-flex;padding:3px 8px;border-radius:20px;background:#e6f1f0;color:#145f58;font-size:11px;white-space:nowrap}.notice{padding:13px 15px;border-left:4px solid var(--blue);background:#f4f8ff;color:#2f4b6f;margin:0 0 16px;border-radius:5px;font-size:12px}.restricted{padding:16px;color:var(--muted);font-size:13px}.summary-foot{padding:0 16px 14px;color:var(--muted);font-size:11px}
+@media(max-width:1100px){.period-form{grid-template-columns:repeat(2,minmax(0,1fr))}.panels{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:620px){.shell{padding:12px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.kpi{padding:10px}.period-form{grid-template-columns:minmax(0,1fr)}.titlebar .actions{width:100%}.btn{white-space:normal}.pad{padding:15px}.section-head h2{font-size:16px}.header-inner{padding:11px 14px}}
+</style>
+</head>
+<body>
+{% url 'webroaster:home' as dashboard_url %}
+<header class="header"><div class="header-inner">
+    <a class="brand" href="{{ dashboard_url|default:'/dashboard/' }}">SECURE360</a>
+    <span class="user">{{ request.user.get_username }}</span>
+</div></header>
+<main class="shell" id="payroll-register">
+<section class="panel pad" aria-labelledby="payroll-period-title">
+    <h2 id="payroll-period-title" style="font-size:16px;margin:0 0 12px">Select Payroll Period</h2>
+    <form method="get" class="period-form">
+        <div class="control"><label for="organization_id">Organization</label>
+        <select name="organization_id" id="organization_id" required>
+            <option value="">Select organization</option>
+            {% for organization in organizations %}<option value="{{ organization.pk }}" {% if selected_organization.pk == organization.pk %}selected{% endif %}>{{ organization.name }}</option>{% endfor %}
+        </select></div>
+        <div class="control"><label for="payroll-month">Payroll month</label><input id="payroll-month" type="month" value="{{ period_start|date:'Y-m' }}" aria-describedby="payroll-period-help"></div>
+        <div class="control"><label for="payroll-from">From</label><input id="payroll-from" type="date" name="from" value="{{ period_start|date:'Y-m-d' }}"></div>
+        <div class="control"><label for="payroll-to">To</label><input id="payroll-to" type="date" name="to" value="{{ period_end|date:'Y-m-d' }}"></div>
+        <button class="btn primary" type="submit">Apply Period</button>
+    </form>
+    <p class="period-selected" id="payroll-period-help">{% if not selection_required %}Selected period: <strong>{{ period_start|date:"d M Y" }} – {{ period_end|date:"d M Y" }}</strong> · {{ selected_organization.name }}{% else %}Select an authorized organization and dates to view payroll.{% endif %}</p>
+</section>
+<section class="panel pad titlebar">
+    <div><p class="eyebrow">Human Resource Module</p><h1>Payroll</h1></div>
+    <nav class="actions" aria-label="Payroll navigation">
+        {% banking_payroll_visible request.user as can_open_payroll_banking %}
+        {% url 'banking:payroll' as payroll_banking_url %}
+        {% if can_open_payroll_banking and payroll_banking_url %}<a class="btn" href="{{ payroll_banking_url }}">Payroll Payments in Banking</a>{% endif %}
+        {% if not selection_required %}
+        {% url 'webroaster:hr_payroll_workflow' as workflow_url %}
+        {% if workflow_url %}<a class="btn" href="{{ workflow_url }}?organization_id={{ selected_organization.pk }}">Payroll Workflow &amp; Profiles</a>{% endif %}
+        <a class="btn primary" href="#salary-register">Salary Records</a>
+        {% if payroll_ui.can_advances %}{% url 'webroaster:list' 'advances' as advances_url %}{% if advances_url %}<a class="btn" href="{{ advances_url }}?organization_id={{ selected_organization.pk }}">Salary Advances</a>{% endif %}
+        {% url 'webroaster:advance_notifications' as notifications_url %}{% if notifications_url %}<a class="btn" href="{{ notifications_url }}?organization_id={{ selected_organization.pk }}">Advance Notifications</a>{% endif %}{% endif %}
+        {% if payroll_ui.can_deductions %}{% url 'webroaster:list' 'payroll-deductions' as deductions_url %}{% if deductions_url %}<a class="btn" href="{{ deductions_url }}?organization_id={{ selected_organization.pk }}">Deductions</a>{% endif %}{% endif %}
+        {% endif %}
+        {% if dashboard_url %}<a class="btn" href="{{ dashboard_url }}">Dashboard</a>{% endif %}
+    </nav>
+</section>
+{% if not selection_required %}
+<p class="notice">Read-only preview. One verified payable day per wage employee per date; pending attendance is excluded. HR preparation and independent verification remain separate from Finance approval and payment.</p>
+<section class="kpis" aria-label="Payroll summary">
+    <article class="kpi"><div class="kpi-label">Salary Records</div><div class="kpi-value">{{ salary_count|floatformat:"0g" }}</div><p>Authorized employee salary profiles</p></article>
+    <article class="kpi teal"><div class="kpi-label">Advances</div><div class="kpi-value">{% if payroll_ui.can_advances %}{{ payroll_ui.advance_count|floatformat:"0g" }}{% else %}—{% endif %}</div><p>{% if payroll_ui.can_advances %}{{ payroll_ui.pending_advances|floatformat:"0g" }} pending approval{% else %}Not authorized or unavailable{% endif %}</p></article>
+    <article class="kpi green"><div class="kpi-label">Preview Earnings</div><div class="kpi-value">UGX {{ payroll_ui.preview_earnings|floatformat:"2g" }}</div><p>Preview basic + overtime; excludes unreviewed rows</p></article>
+    <article class="kpi"><div class="kpi-label">Verified Payable Days</div><div class="kpi-value">{{ payroll_ui.payable_days|floatformat:"0g" }}</div><p>Verified wage attendance in selected period</p></article>
+    <article class="kpi red"><div class="kpi-label">Outstanding Advances</div><div class="kpi-value">{% if payroll_ui.can_advances %}UGX {{ payroll_ui.outstanding_advances|floatformat:"2g" }}{% else %}—{% endif %}</div><p>Disbursed salary advance balances</p></article>
+    <article class="kpi teal"><div class="kpi-label">Loan Deductions</div><div class="kpi-value">{% if payroll_ui.can_deductions %}UGX {{ payroll_ui.loan_total|floatformat:"2g" }}{% else %}—{% endif %}</div><p>Active instalment amounts overlapping period</p></article>
+    <article class="kpi"><div class="kpi-label">Medical Deductions</div><div class="kpi-value">{% if payroll_ui.can_deductions %}UGX {{ payroll_ui.medical_total|floatformat:"2g" }}{% else %}—{% endif %}</div><p>Active instalment amounts overlapping period</p></article>
+</section>
+<div class="panels">
+<section class="panel panel-table" id="salary-register" aria-labelledby="salary-title">
+    <div class="section-head"><div><h2 id="salary-title">Salary</h2><p class="muted">Full authorized register and verified-pay preview.</p></div><a class="btn" href="#payroll-period-title">Change Period</a></div>
+    <div class="table-scroll"><table><thead><tr><th>Employee</th><th>Salary ID</th><th>Pay basis</th><th class="number">Payable days</th><th class="number">Daily rate (UGX)</th><th class="number">Stored basic (UGX)</th><th class="number">Preview basic (UGX)</th><th class="number">Preview overtime (UGX)</th><th>Review</th></tr></thead>
+    <tbody>{% for salary in salaries %}<tr>
+        <td class="employee">{{ salary.employee_number }}<br><span class="muted">{{ salary.employee_name }}</span></td>
+        <td>{{ salary.pk }}</td><td><span class="pill">{{ salary.pay_basis }}</span></td><td class="number">{{ salary.payable_days|default_if_none:"—" }}</td>
+        <td class="number">{{ salary.daily_rate|default_if_none:"—" }}</td><td class="number">{{ salary.basic_salary|floatformat:"2g" }}</td>
+        <td class="number">{{ salary.preview_basic_salary|default_if_none:"—" }}</td><td class="number">{{ salary.preview_overtime|default_if_none:"—" }}</td>
+        <td class="review">{{ salary.preview_warning|default:"—" }}</td>
+    </tr>{% empty %}<tr><td class="empty" colspan="9">No salary records available.</td></tr>{% endfor %}</tbody></table></div>
+    <p class="summary-foot">{{ salary_count }} salary records · {{ payroll_ui.not_previewed }} rows without a complete preview.</p>
+</section>
+<section class="panel panel-table" aria-labelledby="advance-title">
+    <div class="section-head"><div><h2 id="advance-title">Advances</h2><p class="muted">Advance requests and recoveries for the authorized salary register.</p></div>{% if payroll_ui.can_advances and advances_url %}<a class="btn" href="{{ advances_url }}?organization_id={{ selected_organization.pk }}">Open Advances</a>{% endif %}</div>
+    {% if payroll_ui.can_advances %}<div class="table-scroll"><table><thead><tr><th>Employee</th><th class="number">Requested</th><th class="number">Balance</th><th>Approval</th><th>Status</th></tr></thead>
+    <tbody>{% for advance in payroll_ui.advance_rows %}<tr><td class="employee">{{ advance.employee }}</td><td class="number">UGX {{ advance.amount_requested|floatformat:"2g" }}</td><td class="number">UGX {{ advance.balance|floatformat:"2g" }}</td><td>{{ advance.get_approval_status_display }}</td><td>{{ advance.get_status_display }}</td></tr>{% empty %}<tr><td colspan="5" class="empty">No advance records available.</td></tr>{% endfor %}</tbody></table></div><p class="summary-foot">Most recent 8 of {{ payroll_ui.advance_count }} records.</p>
+    {% else %}<p class="restricted">Advance details are unavailable for this organization's current authorized scope.</p>{% endif %}
+</section>
+</div>
+<section class="panel panel-table" aria-labelledby="deductions-title">
+    <div class="section-head"><div><h2 id="deductions-title">Active Payroll Deductions</h2><p class="muted">Active deductions overlapping the selected payroll period for authorized salary employees.</p></div>{% if payroll_ui.can_deductions and deductions_url %}<a class="btn" href="{{ deductions_url }}?organization_id={{ selected_organization.pk }}">Open Deductions</a>{% endif %}</div>
+    {% if payroll_ui.can_deductions %}<div class="table-scroll"><table><thead><tr><th>Employee</th><th>Category</th><th>Description</th><th class="number">Amount (UGX)</th><th>Start</th><th>End</th></tr></thead>
+    <tbody>{% for deduction in payroll_ui.deduction_rows %}<tr><td class="employee">{{ deduction.employee }}</td><td>{{ deduction.get_category_display }}</td><td>{{ deduction.description|default:"—" }}</td><td class="number">{{ deduction.amount|floatformat:"2g" }}</td><td class="nowrap">{{ deduction.start_date|date:"d M Y" }}</td><td class="nowrap">{{ deduction.end_date|date:"d M Y"|default:"—" }}</td></tr>{% empty %}<tr><td class="empty" colspan="6">No active payroll deductions in this period.</td></tr>{% endfor %}</tbody></table></div><p class="summary-foot">Showing up to 8 of {{ payroll_ui.deduction_count }} active records.</p>
+    {% else %}<p class="restricted">Deduction details are unavailable for this organization's current authorized scope.</p>{% endif %}
+</section>
+{% endif %}
+</main>
+<script>
+(function(){
+  "use strict";
+  var month=document.getElementById("payroll-month"),start=document.getElementById("payroll-from"),end=document.getElementById("payroll-to");
+  if(!month||!start||!end)return;
+  month.addEventListener("change",function(){
+    if(!/^\d{4}-\d{2}$/.test(month.value))return;
+    var parts=month.value.split("-"),year=Number(parts[0]),m=Number(parts[1]);
+    if(m<1||m>12)return;
+    var d=new Date(Date.UTC(year,m,0)).getUTCDate();
+    start.value=month.value+"-01";end.value=month.value+"-"+String(d).padStart(2,"0");
+  });
+}());
+</script>
+</body>
+</html>

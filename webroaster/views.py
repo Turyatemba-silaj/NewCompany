@@ -234,8 +234,8 @@ MODULE_GROUPS = {
 
 DEPARTMENTS = [
     {"name": "Operations", "items": ["clients", "contracts", "sites", "shifts", "assets", "asset-assignments", "incidents", "deployments", "attendance"]},
-    {"name": "Human Resources", "items": ["employees", "job-postings", "job-applications", "job-application-notifications", "training", "leaves", "disciplinary-actions", "performance-evaluations", "documents"]},
-    {"name": "Finance", "items": ["payroll", "procurement", "invoices", "paymees", "payments", "budgets", "expenses"]},
+    {"name": "Human Resources", "items": ["employees", "job-postings", "job-applications", "job-application-notifications", "training", "leaves", "disciplinary-actions", "performance-evaluations", "documents", "payroll"]},
+    {"name": "Finance", "items": ["procurement", "invoices", "paymees", "payments", "budgets", "expenses"]},
 ]
 
 def get_config(model_name):

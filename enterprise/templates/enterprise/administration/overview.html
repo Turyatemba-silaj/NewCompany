@@ -1,0 +1,11 @@
+{% extends "webroaster/base.html" %}
+{% block title %}Administration | SECURE360{% endblock %}
+{% block content %}
+<div class="dashboard-header-card"><div><p class="eyebrow">Enterprise management</p><h1>Administration workspace</h1><p class="muted">Organization structure and authorized master records</p></div></div>
+<div class="module-card-grid">
+{% for module in administration_sections %}
+<article class="management-card"><div class="management-icon"><i class="bi bi-building"></i></div><div><h2>{{ module.title }}</h2><p class="muted">{{ module.description }}</p></div><div class="management-actions"><a href="{{ module.url }}">View authorized records</a></div></article>
+{% empty %}<p>No authorized administration sections.</p>{% endfor %}
+</div>
+<section class="panel" style="margin-top:16px"><h2>Management capabilities</h2><p>Record viewing is available according to your access grants. Scoped creation, editing and archival are pending implementation. Existing access controls remain in force.</p></section>
+{% endblock %}

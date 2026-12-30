@@ -25,3 +25,16 @@ urlpatterns = [
         name="edit"
     ),
 ]
+
+
+# SECURE360 centralized settings
+from django.urls import path as settings_path
+from enterprise.settings_center import settings_center
+
+urlpatterns = [
+    settings_path(
+        "settings/",
+        settings_center,
+        name="settings_center",
+    ),
+] + urlpatterns

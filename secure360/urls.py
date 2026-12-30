@@ -31,3 +31,41 @@ urlpatterns = [
 if settings.DEBUG or settings.IS_VERCEL_RUNTIME:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
     urlpatterns += static('/demo/', document_root=settings.MEDIA_ROOT / 'demo')
+
+
+# SECURE360 C6.3 scoped operational endpoints.
+from django.urls import path as s360_path
+from webroaster import scoped_attendance_views as s360_attendance
+
+urlpatterns = [
+    s360_path(
+        "secure/organizations/<int:organization_id>/attendance/<int:attendance_id>/verify/",
+        s360_attendance.verify_attendance,
+        name="s360_scoped_attendance_verify",
+    ),
+    s360_path(
+        "secure/organizations/<int:organization_id>/hr/attendance/",
+        s360_attendance.historical_hr_report,
+        name="s360_historical_hr_report",
+    ),
+] + list(urlpatterns)
+
+
+# AR_2C_2A_SCOPED_OPERATIONS_REGISTER
+from django.urls import path as ar2c_operations_path
+from webroaster.scoped_operations_register import (
+    operations_register as ar2c_operations_register,
+)
+
+urlpatterns = [
+    ar2c_operations_path(
+        "operations/secure-register/<str:resource>/",
+        ar2c_operations_register,
+        name="ar2c_operations_register",
+    ),
+] + urlpatterns
+
+
+# SECURE360 ADM.1 - scoped administration workspace
+from django.urls import include as s360_adm_include, path as s360_adm_path
+urlpatterns = [s360_adm_path("administration/", s360_adm_include("enterprise.administration.urls"))] + urlpatterns

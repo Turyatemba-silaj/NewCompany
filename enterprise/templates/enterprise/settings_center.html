@@ -1,0 +1,86 @@
+
+{% extends "webroaster/base.html" %}
+
+{% block content %}
+
+<div class="container-fluid py-3">
+
+    <div class="mb-4">
+        <h2 class="fw-bold">System Settings</h2>
+        <p class="text-muted">
+            SECURE360 Centralized Configuration Centre
+        </p>
+    </div>
+
+    <div class="row g-3 mb-4">
+
+        {% for label, value in statistics %}
+
+        <div class="col-sm-6 col-lg-3">
+            <div class="card shadow-sm h-100">
+                <div class="card-body">
+                    <div class="text-muted small">
+                        {{ label }}
+                    </div>
+                    <h3 class="fw-bold mb-0">
+                        {{ value }}
+                    </h3>
+                </div>
+            </div>
+        </div>
+
+        {% endfor %}
+
+    </div>
+
+    <div class="row g-3">
+
+        {% for section in sections %}
+
+        <div class="col-md-6 col-xl-4">
+
+            <div class="card shadow-sm h-100">
+
+                <div class="card-body">
+
+                    <h5 class="fw-bold">
+                        {{ section.title }}
+                    </h5>
+
+                    <p class="text-muted small">
+                        {{ section.description }}
+                    </p>
+
+                    {% if section.links %}
+
+                        {% for label, url in section.links %}
+
+                        <a href="{{ url }}"
+                           class="btn btn-outline-primary
+                                  btn-sm d-block mb-2">
+                            {{ label }}
+                        </a>
+
+                        {% endfor %}
+
+                    {% else %}
+
+                        <span class="text-muted small">
+                            Pending integration
+                        </span>
+
+                    {% endif %}
+
+                </div>
+
+            </div>
+
+        </div>
+
+        {% endfor %}
+
+    </div>
+
+</div>
+
+{% endblock %}

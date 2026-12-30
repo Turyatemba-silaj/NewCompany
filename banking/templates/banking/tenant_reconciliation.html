@@ -1,0 +1,325 @@
+
+{% extends "webroaster/base.html" %}
+
+{% block content %}
+
+<div class="container-fluid py-3">
+
+    <div class="d-flex justify-content-between mb-3">
+        <h3>Bank Transaction Reconciliation</h3>
+
+        <a class="btn btn-outline-secondary"
+           href="{% url 'banking:detail' entry.statement_id %}">
+            Back to statement
+        </a>
+    </div>
+
+    {% if error %}
+    <div class="alert alert-danger">{{ error }}</div>
+    {% endif %}
+
+    <div class="card mb-3">
+        <div class="card-body">
+
+            <h5>Transaction information</h5>
+
+            <table class="table table-sm">
+                <tr>
+                    <th>Account</th>
+                    <td>{{ entry.account.name }}</td>
+                </tr>
+                <tr>
+                    <th>Date</th>
+                    <td>{{ entry.date }}</td>
+                </tr>
+                <tr>
+                    <th>Reference</th>
+                    <td>{{ entry.reference }}</td>
+                </tr>
+                <tr>
+                    <th>Description</th>
+                    <td>{{ entry.description }}</td>
+                </tr>
+                <tr>
+                    <th>Amount</th>
+                    <td>{{ entry.account.currency }} {{ entry.amount }}</td>
+                </tr>
+                <tr>
+                    <th>Resolution</th>
+                    <td>{{ entry.kind|default:"Unresolved" }}</td>
+                </tr>
+            </table>
+
+        </div>
+    </div>
+
+    {% if can_edit and not entry.kind %}
+
+    <div class="card mb-3">
+        <div class="card-body">
+
+            <h5>Financial classification</h5>
+
+            <form method="post"
+                  action="{% url 'banking:action' entry.statement_id %}">
+
+                {% csrf_token %}
+
+                <input type="hidden" name="op" value="classify">
+                <input type="hidden" name="entry" value="{{ entry.pk }}">
+
+                <label class="form-label">Classification</label>
+
+                <select name="kind" class="form-select mb-3" required>
+
+                    {% for key, label in classifications.items %}
+                    <option value="{{ key }}">{{ label }}</option>
+                    {% endfor %}
+
+                </select>
+
+                <label class="form-label">Reason</label>
+
+                <textarea name="note"
+                          class="form-control mb-3"
+                          maxlength="2000"
+                          required></textarea>
+
+                <button class="btn btn-primary" type="submit">
+                    Save classification
+                </button>
+
+            </form>
+
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-body">
+
+            <h5>Internal bank transfer</h5>
+
+            {% if transfers %}
+
+            <form method="post"
+                  action="{% url 'banking:action' entry.statement_id %}">
+
+                {% csrf_token %}
+
+                <input type="hidden" name="op" value="transfer">
+                <input type="hidden" name="entry" value="{{ entry.pk }}">
+
+                <label class="form-label">
+                    Matching transaction
+                </label>
+
+                <select name="peer"
+                        class="form-select mb-3"
+                        required>
+
+                    {% for peer in transfers %}
+
+                    <option value="{{ peer.pk }}">
+                        {{ peer.account.name }} |
+                        {{ peer.date }} |
+                        {{ peer.reference }} |
+                        {{ peer.amount }}
+                    </option>
+
+                    {% endfor %}
+
+                </select>
+
+                <label class="form-label">Transfer reason</label>
+
+                <textarea name="note"
+                          class="form-control mb-3"
+                          maxlength="2000"
+                          required></textarea>
+
+                <button class="btn btn-primary" type="submit">
+                    Confirm internal transfer
+                </button>
+
+            </form>
+
+            {% else %}
+
+            <p>No eligible internal transfer candidates.</p>
+
+            {% endif %}
+
+        </div>
+    </div>
+
+    {% endif %}
+
+    {% if can_unmatch %}
+
+    <div class="card mb-3">
+        <div class="card-body">
+
+            <h5>Reverse reconciliation</h5>
+
+            <form method="post"
+                  action="{% url 'banking:action' entry.statement_id %}">
+
+                {% csrf_token %}
+
+                <input type="hidden" name="op" value="unmatch">
+                <input type="hidden" name="entry" value="{{ entry.pk }}">
+
+                <label class="form-label">Reversal reason</label>
+
+                <textarea name="note"
+                          class="form-control mb-3"
+                          maxlength="2000"
+                          required></textarea>
+
+                <button class="btn btn-outline-danger" type="submit">
+                    Reverse resolution
+                </button>
+
+            </form>
+
+        </div>
+    </div>
+
+    {% endif %}
+
+    <div class="alert alert-secondary">
+        ERP payment matching, receipt allocation, statement approval
+        and payroll reconciliation require separate security acceptance.
+    </div>
+
+</div>
+
+
+{% if can_edit and erp_candidates %}
+<section class="card mb-3">
+    <div class="card-body">
+        <h5>Match existing ERP payment</h5>
+        <p class="text-muted">
+            Reconcile an existing payment without creating
+            or deleting ERP financial records.
+        </p>
+
+        {% for candidate in erp_candidates %}
+        <form method="post"
+              action="{% url 'banking:action' entry.statement_id %}"
+              class="border rounded p-3 mb-2">
+            {% csrf_token %}
+
+            <input type="hidden" name="op"
+                   value="erp_match">
+            <input type="hidden" name="entry"
+                   value="{{ entry.pk }}">
+            <input type="hidden" name="payment"
+                   value="{{ candidate.id }}">
+            <input type="hidden" name="kind"
+                   value="{{ candidate.kind }}">
+
+            <p>
+                {{ candidate.kind|title }} payment
+                #{{ candidate.id }}
+                &mdash; UGX {{ candidate.amount }}
+            </p>
+
+            <p>
+                {{ candidate.reference }}
+                &mdash; {{ candidate.date }}
+            </p>
+
+            <label class="form-label"
+                   for="erp-note-{{ candidate.id }}">
+                Reconciliation reason
+            </label>
+
+            <textarea class="form-control mb-2"
+                      id="erp-note-{{ candidate.id }}"
+                      name="note"
+                      maxlength="2000"
+                      required></textarea>
+
+            <button type="submit"
+                    class="btn btn-primary">
+                Match existing payment
+            </button>
+        </form>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
+
+{% if secure_receipt_available %}
+<section class="card mb-3">
+  <div class="card-body">
+    <h5>Allocate customer receipt</h5>
+    <form method="post"
+          action="{% url 'banking:action' entry.statement_id %}">
+      {% csrf_token %}
+      <input type="hidden" name="op" value="secure_receipt">
+      <input type="hidden" name="entry" value="{{ entry.pk }}">
+      <label class="form-label">Invoice record ID</label>
+      <input type="number" name="invoice"
+             min="1" required class="form-control mb-2">
+      <label class="form-label">Allocation reason</label>
+      <textarea name="note" required maxlength="2000"
+                class="form-control mb-2"></textarea>
+      <button class="btn btn-primary" type="submit">
+        Allocate receipt
+      </button>
+    </form>
+  </div>
+</section>
+{% endif %}
+
+{% if secure_reversal_payment %}
+<section class="card mb-3">
+  <div class="card-body">
+    <h5>Reverse customer receipt</h5>
+    <p>Records a compensating accounting transaction.
+       No bank refund is initiated.</p>
+    <form method="post"
+          action="{% url 'banking:action' entry.statement_id %}">
+      {% csrf_token %}
+      <input type="hidden" name="op" value="secure_reversal">
+      <input type="hidden" name="entry" value="{{ entry.pk }}">
+      <input type="hidden" name="payment"
+             value="{{ secure_reversal_payment }}">
+      <label class="form-label">Mandatory reversal reason</label>
+      <textarea name="note" required maxlength="2000"
+                class="form-control mb-2"></textarea>
+      <button class="btn btn-outline-danger" type="submit">
+        Reverse receipt
+      </button>
+    </form>
+  </div>
+</section>
+{% endif %}
+
+{% if secure_decisions %}
+<section class="card mb-3">
+  <div class="card-body">
+    <h5>Statement approval workflow</h5>
+    {% for decision in secure_decisions %}
+    <form method="post" class="border rounded p-3 mb-2"
+          action="{% url 'banking:action' entry.statement_id %}">
+      {% csrf_token %}
+      <input type="hidden" name="op"
+             value="secure_{{ decision }}">
+      <input type="hidden" name="entry" value="{{ entry.pk }}">
+      <label class="form-label">Decision reason</label>
+      <textarea name="note" required maxlength="2000"
+                class="form-control mb-2"></textarea>
+      <button class="btn btn-outline-primary" type="submit">
+        {{ decision|title }} statement
+      </button>
+    </form>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% endblock %}

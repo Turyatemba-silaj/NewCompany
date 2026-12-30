@@ -1,0 +1,63 @@
+{% extends "webroaster/base.html" %}
+{% block title %}{{ batch.reference }} | SECURE360{% endblock %}
+{% block content %}
+<div class="container-fluid py-3">
+  <a href="{% url 'banking:payment_batches' %}?organization_id={{ batch.organization_id }}">Back to payment batches</a>
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mt-2 mb-3">
+    <div><h1>{{ batch.reference }}</h1><p class="text-secondary">{{ batch.workflow.run.period }} · {{ batch.organization.name }}</p></div>
+    <span class="badge bg-blue-lt fs-4">{% if paid %}Paid{% else %}{{ batch.get_status_display }}{% endif %}</span>
+  </div>
+  <div class="row row-cards mb-3">
+    <div class="col-sm-6 col-lg-3"><div class="card card-body"><div class="text-secondary">Net payment (UGX)</div><div class="h2">{{ batch.total_amount|floatformat:2 }}</div></div></div>
+    <div class="col-sm-6 col-lg-3"><div class="card card-body"><div class="text-secondary">Employees</div><div class="h2">{{ batch.employee_count }}</div></div></div>
+    <div class="col-sm-6 col-lg-3"><div class="card card-body"><div class="text-secondary">Confirmed</div><div class="h2">{{ confirmed_count }} / {{ batch.employee_count }}</div></div></div>
+    <div class="col-sm-6 col-lg-3"><div class="card card-body"><div class="text-secondary">Funding account</div><div class="h3">{{ batch.account.name }}</div><span>••••{{ batch.account.number|slice:"-4:" }}</span></div></div>
+  </div>
+  <section class="card mb-3"><div class="card-header"><h2 class="card-title">Payment instructions</h2></div>
+    <div class="table-responsive"><table class="table table-vcenter mb-0">
+      <thead><tr><th>Employee</th><th>Reference</th><th>Bank</th><th>Destination</th><th class="text-end">Amount (UGX)</th><th>Status</th></tr></thead>
+      <tbody>{% for row in rows %}<tr><td>{{ row.employee_number }} · {{ row.employee_name }}</td><td>{{ row.reference }}</td><td>{{ row.provider }}</td>
+      <td>{% if row.destination_name %}{{ row.destination_name }} · {% endif %}{{ row.destination_number }}</td><td class="text-end">{{ row.amount|floatformat:2 }}</td><td>{{ row.status|title }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+  {% if not paid %}
+  <section class="card card-body mb-3">
+    <h2>Next action</h2>
+    {% if flags.authorize %}
+      <form method="post" action="{% url 'banking:payment_batch_action' batch.pk 'authorize' %}">{% csrf_token %}
+        <p>Independently verify each bank destination against approved employee records before authorizing.</p>
+        <label class="form-check"><input class="form-check-input" type="checkbox" name="destinations_verified" value="yes" required> <span class="form-check-label">I have independently verified all payment destinations.</span></label>
+        <label class="form-label" for="authorization_reason">Authorization reason</label><textarea class="form-control mb-2" id="authorization_reason" name="reason" rows="2" required maxlength="2000"></textarea>
+        <button class="btn btn-primary" type="submit">Authorize instructions</button>
+      </form>
+    {% elif flags.export %}
+      <p>Download the authorized bank-transfer CSV once, using approved handling procedures. Export does not send money. After downloading, refresh this page to record actual submission.</p>
+      <form method="post" action="{% url 'banking:payment_batch_action' batch.pk 'export' %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Download authorized CSV</button></form>
+    {% elif flags.submit %}
+      <p>Record the bank's submission reference only after the authorized payment file has actually been submitted through the bank's approved process.</p>
+      <form method="post" action="{% url 'banking:payment_batch_action' batch.pk 'submit' %}">{% csrf_token %}
+        <label class="form-label" for="provider_reference">Bank submission reference</label><input class="form-control mb-2" id="provider_reference" name="provider_reference" required maxlength="150">
+        <button class="btn btn-primary" type="submit">Record submission</button>
+      </form>
+    {% elif flags.reconcile %}
+      <p>Import the corresponding bank statement, then match the submitted instructions to exact bank debits. Outstanding lines remain unpaid.</p>
+      <a class="btn btn-outline-secondary mb-2" href="{% url 'banking:upload' %}">Import bank statement</a>
+      <form method="post" action="{% url 'banking:payment_batch_action' batch.pk 'reconcile' %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Reconcile bank evidence</button></form>
+    {% elif flags.settle %}
+      <p>Record settlement only after every instruction has been reconciled to bank evidence. This records payment; it does not initiate a transfer.</p>
+      <form method="post" action="{% url 'banking:payment_batch_action' batch.pk 'settle' %}">{% csrf_token %}
+        <label class="form-label" for="settlement_reason">Settlement reason</label><textarea class="form-control mb-2" id="settlement_reason" required maxlength="2000" name="reason" rows="2"></textarea>
+        <button class="btn btn-primary" type="submit">Record final settlement</button>
+      </form>
+    {% else %}
+      <p class="text-secondary mb-0">Awaiting the authorized officer for the next step.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+  <section class="card"><div class="card-header"><h2 class="card-title">Audit history</h2></div>
+    <div class="table-responsive"><table class="table table-vcenter mb-0"><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Evidence / reason</th></tr></thead>
+      <tbody>{% for event in history %}<tr><td>{{ event.created_at|date:"Y-m-d H:i T" }}</td><td>{{ event.actor_name }}</td><td>{{ event.action|title }}</td><td class="text-break">{{ event.note|truncatechars:250 }}</td></tr>{% empty %}<tr><td colspan="4">No audit events.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+</div>
+{% endblock %}

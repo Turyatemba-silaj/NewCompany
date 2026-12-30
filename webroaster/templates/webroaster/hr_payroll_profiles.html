@@ -1,0 +1,18 @@
+{% extends "webroaster/base.html" %}
+{% block content %}
+<h1>Supervisor pay profiles</h1>
+<p>Wage-based supervisors earn verified daily wages. Enter the agreed monthly amount to classify a monthly-salaried supervisor.</p>
+<form method="get">
+<label>Organization <select name="organization_id" required><option value="">Choose organization</option>
+{% for org in organizations %}<option value="{{ org.pk }}"{% if selected.pk == org.pk %} selected{% endif %}>{{ org.name }}</option>{% endfor %}</select></label>
+<button type="submit">Open</button></form>
+{% if selected %}
+<p><a href="{% url 'webroaster:hr_payroll_workflow' %}?organization_id={{ selected.pk }}">Back to payroll workflow</a></p>
+<table><thead><tr><th>Supervisor</th><th>Pay basis</th><th>Monthly amount (UGX)</th><th>Effective from</th></tr></thead>
+<tbody>{% for supervisor in supervisors %}<tr><td>{{ supervisor }}</td><td>{{ supervisor.get_supervisor_pay_basis_display }}</td><td>{{ supervisor.supervisor_monthly_salary|default_if_none:"—" }}</td><td>{{ supervisor.supervisor_pay_basis_effective_from|default_if_none:"Existing wage profile" }}</td></tr>
+{% empty %}<tr><td colspan="4">No supervisors in this organization.</td></tr>{% endfor %}</tbody></table>
+<h2>Change current pay profile</h2>
+<p>Effective from {{ effective }}. Changes are blocked if the employee has a payroll run overlapping this or a future month. Older unprocessed payroll requires historical review.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">Save pay profile</button></form>
+{% endif %}
+{% endblock %}

@@ -1,4 +1,4 @@
-﻿from django import forms
+from django import forms
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
 from django.db.models import Case, IntegerField, Q, When
@@ -41,34 +41,90 @@ def employee_deployment_area_queryset():
 
 
 class EmployeeDeploymentTransferForm(forms.Form):
-    from_deployment_area = forms.ModelChoiceField(queryset=DeploymentArea.objects.none(), label="From Deployment Area")
-    to_deployment_area = forms.ModelChoiceField(queryset=Region.objects.none(), label="To Deployment Area")
-    start_date = forms.DateField(label="Transfer Date", widget=DATE_WIDGET)
-    transferred_by_hr_manager = forms.ModelChoiceField(queryset=Employee.objects.filter(role__in=("manager", "hr_officer")), required=False)
-    transfer_notes = forms.CharField(label="Reason", required=False, widget=forms.Textarea(attrs={"rows": 2, "class": "form-control"}))
 
-    def __init__(self, *args, employee=None, **kwargs):
+    from_deployment_area = forms.ModelChoiceField(
+        queryset=DeploymentArea.objects.none(),
+        label="From Deployment Area",
+    )
+
+    to_deployment_area = forms.ModelChoiceField(
+        queryset=Region.objects.none(),
+        label="To Deployment Area",
+    )
+
+    start_date = forms.DateField(
+        label="Transfer Date",
+        widget=DATE_WIDGET,
+    )
+
+    transfer_notes = forms.CharField(
+        label="Reason",
+        required=True,
+        max_length=1000,
+        widget=forms.Textarea(
+            attrs={"rows": 3, "class": "form-control"}
+        ),
+    )
+
+    def __init__(self, *args, employee=None, user=None, **kwargs):
+
         self.employee = employee
+        self.user = user
+
         super().__init__(*args, **kwargs)
-        self.fields["to_deployment_area"].queryset = employee_deployment_area_queryset()
+
+        today = timezone.localdate()
+
+        self.fields["start_date"].initial = today
+
+        self.fields["to_deployment_area"].queryset = (
+            Region.objects.order_by("region_name")
+        )
+
         if employee:
-            today = timezone.localdate()
-            self.fields["from_deployment_area"].queryset = employee.deployment_areas.filter(status="active", start_date__lte=today).filter(Q(end_date__isnull=True) | Q(end_date__gte=today))
+
+            self.fields["from_deployment_area"].queryset = (
+                employee.deployment_areas.filter(
+                    status="active",
+                    start_date__lte=today,
+                ).filter(
+                    Q(end_date__isnull=True)
+                    | Q(end_date__gte=today)
+                )
+            )
+
+    def clean_start_date(self):
+
+        value = self.cleaned_data["start_date"]
+
+        if value != timezone.localdate():
+            raise ValidationError(
+                "Transfers must take effect today."
+            )
+
+        return value
 
     def save(self):
-        with transaction.atomic():
-            from_area = self.cleaned_data["from_deployment_area"]
-            from_area.end_date = self.cleaned_data["start_date"]
-            from_area.status = "completed"
-            from_area.save(update_fields=["end_date", "status", "updated_at"])
-            return DeploymentArea.objects.create(
-                employee=self.employee,
-                region=self.cleaned_data["to_deployment_area"],
-                start_date=self.cleaned_data["start_date"],
-                status="active",
-                transferred_by_hr_manager=self.cleaned_data.get("transferred_by_hr_manager"),
-                transfer_notes=self.cleaned_data.get("transfer_notes", ""),
+
+        from .secure_transfer_services import transfer_employee
+
+        if not self.is_valid():
+            raise ValidationError("Invalid transfer form.")
+
+        if self.user is None or self.employee is None:
+            raise ValidationError(
+                "Authenticated transfer context required."
             )
+
+        return transfer_employee(
+            user=self.user,
+            organization_id=self.employee.organization_id,
+            employee_id=self.employee.pk,
+            from_area_id=self.cleaned_data["from_deployment_area"].pk,
+            to_region_id=self.cleaned_data["to_deployment_area"].pk,
+            effective_date=self.cleaned_data["start_date"],
+            reason=self.cleaned_data["transfer_notes"],
+        )
 
 
 class RoleForm(StyledModelForm):

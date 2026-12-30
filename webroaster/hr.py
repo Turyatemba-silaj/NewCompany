@@ -323,25 +323,89 @@ def employee_profile_pdf(request, pk):
     return response
 
 def employee_transfer(request, pk):
-    require_model_access(request, "employees")
-    employee = get_object_or_404(Employee, pk=pk, role__in=("guard", "supervisor"))
-    form = EmployeeDeploymentTransferForm(request.POST or None, employee=employee)
 
-    if request.method == "POST" and form.is_valid():
-        new_area = form.save()
-        sync_salary_table()
-        messages.success(request, f"{employee} transferred to {new_area.region} successfully.")
-        return redirect("webroaster:detail", model_name="employees", pk=employee.pk)
+    from django.core.exceptions import PermissionDenied, ValidationError
+    from django.views.decorators.csrf import csrf_protect
+    from django.views.decorators.http import require_http_methods
 
-    context = {
-        "model_name": "employees",
-        "title": f"Transfer {employee}",
-        "form": form,
-        "object": employee,
-        "pk": employee.pk,
-        "submit_label": "Transfer",
-    }
-    return render_page(request, "webroaster/model_form.html", context, "employees")
+    from .secure_attendance_services import locked_identity, require
+    from .secure_transfer_services import require_transfer_permissions
+
+    @csrf_protect
+    @require_http_methods(["GET", "POST"])
+    def process(request):
+
+        require_model_access(request, "employees")
+
+        with transaction.atomic():
+
+            employee = get_object_or_404(
+                Employee.objects.filter(
+                    organization_id__isnull=False,
+                    role__in=("guard", "supervisor"),
+                    status="active",
+                ),
+                pk=pk,
+            )
+
+            actor, hr_employee, identity = locked_identity(
+                user=request.user,
+                organization_id=employee.organization_id,
+            )
+
+            require(
+                hr_employee.role in ("hr_officer", "manager"),
+                "Authorized HR employee required.",
+            )
+
+            require_transfer_permissions(
+                actor,
+                employee.organization_id,
+            )
+
+        form = EmployeeDeploymentTransferForm(
+            request.POST if request.method == "POST" else None,
+            employee=employee,
+            user=request.user,
+        )
+
+        if request.method == "POST" and form.is_valid():
+
+            try:
+                new_area = form.save()
+
+            except ValidationError as exc:
+                form.add_error(None, exc)
+
+            else:
+                messages.success(
+                    request,
+                    f"{employee} transferred to {new_area.region} successfully."
+                )
+
+                return redirect(
+                    "webroaster:detail",
+                    model_name="employees",
+                    pk=employee.pk,
+                )
+
+        context = {
+            "model_name": "employees",
+            "title": f"Transfer {employee}",
+            "form": form,
+            "object": employee,
+            "pk": employee.pk,
+            "submit_label": "Transfer",
+        }
+
+        return render_page(
+            request,
+            "webroaster/model_form.html",
+            context,
+            "employees",
+        )
+
+    return process(request)
 
 
 def job_application_resume(request, pk):

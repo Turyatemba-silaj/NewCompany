@@ -63,10 +63,7 @@ ROLE_GROUPS = {
     },
     "Finance Officer": {
         "models": {
-            "payroll",
-            "salaries",
             "advances",
-            "payroll-deductions",
             "procurement",
             "suppliers",
             "procurement-requisitions",

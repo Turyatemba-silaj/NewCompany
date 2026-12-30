@@ -2,7 +2,7 @@
 {% block content %}
 <h1>Banking &amp; Reconciliation</h1>
 <p>
-  {% if can_workflow %}<a href="{% url 'banking:workflow' %}">Payroll Run Workflow</a> · {% endif %}
+  {% if can_workflow %}<a href="{% url 'webroaster:hr_payroll_workflow' %}">Payroll Approval Review</a> · {% endif %}
   {% if can_import %}<a href="{% url 'banking:upload' %}">Import Statement</a>{% endif %}
   {% if can_reconcile %} · <a href="{% url 'banking:payroll' %}">Payroll Payments</a>{% endif %}
 </p>

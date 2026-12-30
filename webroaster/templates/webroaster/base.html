@@ -1,4 +1,4 @@
-{% load static hr_report_access banking_access advance_access %}
+{% load static hr_report_access banking_access advance_access payment_batch_navigation %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1811,6 +1811,40 @@
                     <a class="nav-link {% if not active_model %}active{% endif %}" href="{% url 'webroaster:home' %}">
                         <i class="bi bi-speedometer2" aria-hidden="true"></i><span>Dashboard</span>
                     </a>
+                </div>
+                <!-- SECURE360_DEPARTMENT_FIRST_RECONCILED -->
+                {% load secure360_department_first_navigation %}{% secure360_visible_departments as s360_ordered_sidebar %}{% load secure360_administration_menu %}{% secure360_administration_url as s360_admin_workspace_url %}{% if s360_admin_workspace_url %}
+<details class="nav-group" {% if request.resolver_match.namespace == 'secure360_administration' %}open{% endif %}>
+<summary>Administration</summary><div class="nav-group-items">
+<a class="nav-link" href="{{ s360_admin_workspace_url }}">Administration workspace</a>
+</div></details>
+{% endif %}
+{% for department in s360_ordered_sidebar %}
+                    <details class="nav-group" {% if department.active %}open{% endif %}>
+                        <summary><span class="nav-heading">{{ department.sidebar_label|default:department.name }}</span></summary>
+                        <div class="nav-group-items">{% if s360_admin_workspace_url %}{% if department.code == "ADM" or department.sidebar_order_code == "ADM" %}<a class="nav-link{% if request.resolver_match.namespace == 'secure360_administration' %} active{% endif %}" href="{{ s360_admin_workspace_url }}"{% if request.resolver_match.namespace == 'secure360_administration' %} aria-current="page"{% endif %}>Administration Overview</a>{% endif %}{% endif %}{% if department.catalog_only %}<span class="nav-heading">No available modules</span>{% else %}
+                            {% for item in department.items %}
+                                <a class="nav-link {% if item.active %}active{% endif %}" href="{% url 'webroaster:list' item.name %}">
+                                    <i class="bi bi-grid-3x3-gap" aria-hidden="true"></i><span>{{ item.title }}</span>
+                                </a>
+                            {% endfor %}
+                            {% if department.name == "Finance" or department.code == "FIN" %}
+                                <a class="nav-link {% if request.resolver_match.url_name == 'finance_reports' %}active{% endif %}" href="{% url 'webroaster:finance_reports' %}">
+                                    <i class="bi bi-bar-chart-line" aria-hidden="true"></i><span>Finance Reports</span>
+                                </a>
+                                <a class="nav-link {% if request.resolver_match.url_name == 'aging_report' %}active{% endif %}" href="{% url 'webroaster:aging_report' %}">
+                                    <i class="bi bi-clock-history" aria-hidden="true"></i><span>Aging Report</span>
+                                </a>
+                            {% endif %}
+                            {% if department.name == "Operations" %}
+                                <a class="nav-link {% if request.resolver_match.url_name == 'contract_management_report' %}active{% endif %}" href="{% url 'webroaster:contract_management_report' %}">
+                                    <i class="bi bi-file-earmark-bar-chart" aria-hidden="true"></i><span>Contract Reports</span>
+                                </a>
+                            {% endif %}
+                        {% endif %}</div>
+                    </details>
+                {% endfor %}
+                <div class="nav-section">
                     {% can_open_advance_queue request.user as show_advance_queue %}
                     {% if show_advance_queue %}
                         <a class="nav-link {% if request.resolver_match.url_name == 'advance_notifications' or request.resolver_match.url_name == 'advance_workflow_action' or request.resolver_match.url_name == 'advance_notification_action' %}active{% endif %}"
@@ -1825,107 +1859,54 @@
                         </a>
                     {% endif %}
 
-<!-- SECURE360 ENTERPRISE NAVIGATION -->
 
-{% if request.user.is_superuser %}
-
-<details class="nav-group"
-    {% if request.resolver_match.namespace == 'enterprise' %}open{% endif %}>
-
-    <summary>
-        <span class="nav-heading">
-            Enterprise Management
-        </span>
-    </summary>
-
-    <div class="nav-group-items">
-
-        <a class="nav-link {% if request.resolver_match.namespace == 'enterprise' and request.resolver_match.url_name == 'dashboard' %}active{% endif %}"
-           href="{% url 'enterprise:dashboard' %}">
-            <i class="bi bi-speedometer2" aria-hidden="true"></i>
-            <span>Enterprise Overview</span>
-        </a>
-
-        <a class="nav-link {% if request.resolver_match.namespace == 'enterprise' and request.resolver_match.kwargs.section == 'organizations' %}active{% endif %}"
-           href="{% url 'enterprise:records' 'organizations' %}">
-            <i class="bi bi-building" aria-hidden="true"></i>
-            <span>Organizations</span>
-        </a>
-
-        <a class="nav-link {% if request.resolver_match.namespace == 'enterprise' and request.resolver_match.kwargs.section == 'branches' %}active{% endif %}"
-           href="{% url 'enterprise:records' 'branches' %}">
-            <i class="bi bi-diagram-3" aria-hidden="true"></i>
-            <span>Branches</span>
-        </a>
-
-        <a class="nav-link {% if request.resolver_match.namespace == 'enterprise' and request.resolver_match.kwargs.section == 'departments' %}active{% endif %}"
-           href="{% url 'enterprise:records' 'departments' %}">
-            <i class="bi bi-grid" aria-hidden="true"></i>
-            <span>Departments</span>
-        </a>
-
-
-<!-- SECURE360 EMPLOYEE ASSIGNMENTS -->
-<a class="nav-link {% if request.resolver_match.namespace == 'enterprise' and request.resolver_match.url_name == 'employee_assignments' %}active{% endif %}"
-   href="{% url 'enterprise:employee_assignments' %}">
-    <i class="bi bi-person-lines-fill" aria-hidden="true"></i>
-    <span>Employee Assignments</span>
-</a>
-
+<!-- SECURE360 SYSTEM SETTINGS MENU V1 -->
+<!-- SECURE360 EXISTING ADMIN LINKS CONSOLIDATED -->
+{% if request.user.is_authenticated and request.user.is_active and request.user.is_staff and request.user.is_superuser %}
+{% url 'enterprise:settings_center' as s360_settings_url_0 %}
+{% url 'enterprise:dashboard' as s360_settings_url_1 %}
+{% url 'enterprise:records' 'organizations' as s360_settings_url_2 %}
+{% url 'enterprise:records' 'branches' as s360_settings_url_3 %}
+{% url 'enterprise:records' 'departments' as s360_settings_url_4 %}
+{% url 'enterprise:employee_assignments' as s360_settings_url_5 %}
+{% url 'webroaster:password_management' as s360_settings_url_6 %}
+{% url 'webroaster:list' 'audit-logs' as s360_settings_url_7 %}
+<details class="nav-group" {% if request.resolver_match.namespace == 'enterprise' or request.path == s360_settings_url_0 or request.path == s360_settings_url_1 or request.path == s360_settings_url_2 or request.path == s360_settings_url_3 or request.path == s360_settings_url_4 or request.path == s360_settings_url_5 or request.path == s360_settings_url_6 or request.path == s360_settings_url_7 %}open{% endif %}>
+<summary><span class="nav-heading">System Settings</span></summary>
+<div class="nav-group-items">
+<div class="nav-heading" style="padding:0.55rem 0.75rem 0.15rem">Overview</div>
+{% if s360_settings_url_0 %}<a class="nav-link{% if request.path == s360_settings_url_0 %} active{% endif %}" href="{{ s360_settings_url_0 }}"{% if request.path == s360_settings_url_0 %} aria-current="page"{% endif %}><i class="bi bi-gear" aria-hidden="true"></i><span>System Settings</span></a>{% endif %}
+{% if s360_settings_url_1 %}<a class="nav-link{% if request.path == s360_settings_url_1 %} active{% endif %}" href="{{ s360_settings_url_1 }}"{% if request.path == s360_settings_url_1 %} aria-current="page"{% endif %}><i class="bi bi-gear" aria-hidden="true"></i><span>Enterprise Overview</span></a>{% endif %}
+<div class="nav-heading" style="padding:0.55rem 0.75rem 0.15rem">Organization Management</div>
+{% if s360_settings_url_2 %}<a class="nav-link{% if request.path == s360_settings_url_2 %} active{% endif %}" href="{{ s360_settings_url_2 }}"{% if request.path == s360_settings_url_2 %} aria-current="page"{% endif %}><i class="bi bi-gear" aria-hidden="true"></i><span>Organizations</span></a>{% endif %}
+{% if s360_settings_url_3 %}<a class="nav-link{% if request.path == s360_settings_url_3 %} active{% endif %}" href="{{ s360_settings_url_3 }}"{% if request.path == s360_settings_url_3 %} aria-current="page"{% endif %}><i class="bi bi-gear" aria-hidden="true"></i><span>Branches</span></a>{% endif %}
+{% if s360_settings_url_4 %}<a class="nav-link{% if request.path == s360_settings_url_4 %} active{% endif %}" href="{{ s360_settings_url_4 }}"{% if request.path == s360_settings_url_4 %} aria-current="page"{% endif %}><i class="bi bi-gear" aria-hidden="true"></i><span>Departments</span></a>{% endif %}
+{% if s360_settings_url_5 %}<a class="nav-link{% if request.path == s360_settings_url_5 %} active{% endif %}" href="{{ s360_settings_url_5 }}"{% if request.path == s360_settings_url_5 %} aria-current="page"{% endif %}><i class="bi bi-gear" aria-hidden="true"></i><span>Employee Assignments</span></a>{% endif %}
+<div class="nav-heading" style="padding:0.55rem 0.75rem 0.15rem">User and Access Management</div>
+{% if s360_settings_url_6 %}<a class="nav-link{% if request.path == s360_settings_url_6 %} active{% endif %}" href="{{ s360_settings_url_6 }}"{% if request.path == s360_settings_url_6 %} aria-current="page"{% endif %}><i class="bi bi-gear" aria-hidden="true"></i><span>Access Control</span></a>{% endif %}
+<div class="nav-heading" style="padding:0.55rem 0.75rem 0.15rem">System Security and Maintenance</div>
+{% if s360_settings_url_7 %}<a class="nav-link{% if request.path == s360_settings_url_7 %} active{% endif %}" href="{{ s360_settings_url_7 }}"{% if request.path == s360_settings_url_7 %} aria-current="page"{% endif %}><i class="bi bi-gear" aria-hidden="true"></i><span>Audit Logs</span></a>{% endif %}
 </div>
-
 </details>
-
 {% endif %}
+<!-- END SECURE360 SYSTEM SETTINGS MENU V1 -->
 
-<!-- END SECURE360 ENTERPRISE NAVIGATION -->
 
-
+{% payment_batch_visible request.user as show_payment_batches %}
+                    {% if show_payment_batches %}
+                        <a class="nav-link {% if request.resolver_match.url_name == 'payment_batches' or request.resolver_match.url_name == 'payment_batch_detail' %}active{% endif %}" href="{% url 'banking:payment_batches' %}">
+                            <i class="bi bi-credit-card" aria-hidden="true"></i><span>Payroll payment batches</span>
+                        </a>
+                    {% endif %}
 {% banking_visible request.user as show_banking %}
                     {% if show_banking %}
                         <a class="nav-link {% if request.resolver_match.namespace == 'banking' %}active{% endif %}" href="{% url 'banking:index' %}">
                             <i class="bi bi-bank" aria-hidden="true"></i><span>Banking &amp; Reconciliation</span>
                         </a>
                     {% endif %}
-                    {% if request.user.is_superuser %}
-                        <details class="nav-group" {% if active_model == 'password-management' or active_model == 'audit-logs' %}open{% endif %}>
-                            <summary><span class="nav-heading">Admin</span></summary>
-                            <div class="nav-group-items">
-                                <a class="nav-link {% if active_model == 'password-management' %}active{% endif %}" href="{% url 'webroaster:password_management' %}">
-                                    <i class="bi bi-shield-lock" aria-hidden="true"></i><span>Access Control</span>
-                                </a>
-                                <a class="nav-link {% if active_model == 'audit-logs' %}active{% endif %}" href="{% url 'webroaster:list' 'audit-logs' %}">
-                                    <i class="bi bi-journal-text" aria-hidden="true"></i><span>Audit Logs</span>
-                                </a>
-                            </div>
-                        </details>
-                    {% endif %}
+                    
                 </div>
-                {% for department in sidebar_departments %}
-                    <details class="nav-group" {% if department.active %}open{% endif %}>
-                        <summary><span class="nav-heading">{{ department.name }}</span></summary>
-                        <div class="nav-group-items">
-                            {% for item in department.items %}
-                                <a class="nav-link {% if item.active %}active{% endif %}" href="{% url 'webroaster:list' item.name %}">
-                                    <i class="bi bi-grid-3x3-gap" aria-hidden="true"></i><span>{{ item.title }}</span>
-                                </a>
-                            {% endfor %}
-                            {% if department.name == "Finance" %}
-                                <a class="nav-link {% if request.resolver_match.url_name == 'finance_reports' %}active{% endif %}" href="{% url 'webroaster:finance_reports' %}">
-                                    <i class="bi bi-bar-chart-line" aria-hidden="true"></i><span>Finance Reports</span>
-                                </a>
-                                <a class="nav-link {% if request.resolver_match.url_name == 'aging_report' %}active{% endif %}" href="{% url 'webroaster:aging_report' %}">
-                                    <i class="bi bi-clock-history" aria-hidden="true"></i><span>Aging Report</span>
-                                </a>
-                            {% endif %}
-                            {% if department.name == "Operations" %}
-                                <a class="nav-link {% if request.resolver_match.url_name == 'contract_management_report' %}active{% endif %}" href="{% url 'webroaster:contract_management_report' %}">
-                                    <i class="bi bi-file-earmark-bar-chart" aria-hidden="true"></i><span>Contract Reports</span>
-                                </a>
-                            {% endif %}
-                        </div>
-                    </details>
-                {% endfor %}
+                
             </nav>
         </aside>
         <div class="main-area">

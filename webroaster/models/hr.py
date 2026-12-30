@@ -1,4 +1,4 @@
-﻿from datetime import datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 import logging
 
@@ -38,6 +38,15 @@ class Role(models.Model):
 
 class Position(models.Model):
     """Manages employee positions"""
+    organization = models.ForeignKey(
+        "enterprise.Organization",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_index=True,
+    )
+
     position_id = models.AutoField(primary_key=True)
     position_title = models.CharField(max_length=100)
     
@@ -65,6 +74,14 @@ class Position(models.Model):
 
 class Employee(models.Model):
     """Manages all employees"""
+    organization = models.ForeignKey(
+        "enterprise.Organization",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="employees",
+    )
+
     employee_id = models.AutoField(primary_key=True)
     advance_supervisor = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL,
@@ -141,6 +158,18 @@ class Employee(models.Model):
     position = models.CharField(max_length=50, choices=POSITION_CHOICES, default='security_guard')
     department = models.CharField(max_length=50, choices=DEPARTMENT_CHOICES, default='operations')
     salary_scale = models.DecimalField("Daily Rate", max_digits=10, decimal_places=2, default=0, editable=False)
+    # HR-only, organization-scoped configuration; generic forms cannot edit.
+    supervisor_pay_basis = models.CharField(
+        max_length=12, choices=[("wage", "Daily wage"), ("monthly", "Fixed monthly")],
+        default="wage", editable=False,
+    )
+    supervisor_monthly_salary = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True, editable=False,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    supervisor_pay_basis_effective_from = models.DateField(
+        null=True, blank=True, editable=False,
+    )
     qualification = models.CharField('Academic Qualification', max_length=50, choices=QUALIFICATION_CHOICES, blank=True, default='')
     hire_date = models.DateField()
     
@@ -290,6 +319,10 @@ class Employee(models.Model):
 
     @property
     def uses_fixed_monthly_salary(self):
+        if self.role == "supervisor":
+            if self.supervisor_pay_basis not in {"wage", "monthly"}:
+                raise ValidationError("Invalid supervisor pay basis.")
+            return self.supervisor_pay_basis == "monthly"
         return self.role in {
             "manager",
             "operations_officer",
@@ -304,6 +337,11 @@ class Employee(models.Model):
     def fixed_monthly_salary(self):
         if not self.uses_fixed_monthly_salary:
             return Decimal("0.00")
+        if self.role == "supervisor":
+            amount = self.supervisor_monthly_salary
+            if amount is None or not amount.is_finite() or amount <= 0:
+                raise ValidationError("HR must configure a positive fixed monthly supervisor salary.")
+            return amount
         return (self.daily_rate * Decimal("26.00")).quantize(Decimal("0.01"))
     def set_salary_profile(self):
         if self.role == 'guard':
@@ -362,6 +400,17 @@ class Employee(models.Model):
 
     class Meta:
         db_table = 'employees'
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(supervisor_pay_basis="wage", supervisor_monthly_salary__isnull=True)
+                    | models.Q(supervisor_pay_basis="monthly", supervisor_monthly_salary__isnull=False,
+                               supervisor_monthly_salary__gt=0,
+                               supervisor_pay_basis_effective_from__isnull=False)
+                ),
+                name="s360_supervisor_pay_basis_valid",
+            ),
+        ]
         indexes = [
             models.Index(fields=["status", "role", "employee_number"], name="emp_status_role_num_idx"),
             models.Index(fields=["department", "status"], name="emp_department_status_idx"),

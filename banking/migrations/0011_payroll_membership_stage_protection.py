@@ -1,0 +1,8 @@
+from django.db import migrations
+
+class Migration(migrations.Migration):
+    atomic = True
+    dependencies = [('banking', '0010_secure_payroll_creation_controls')]
+    operations = [
+        migrations.RunSQL('\nCREATE FUNCTION s360_payroll_membership_stage_guard()\nRETURNS trigger\nLANGUAGE plpgsql\nAS $$\nDECLARE\n    target_run bigint;\n    current_stage text;\nBEGIN\n\n    IF TG_OP = \'DELETE\' THEN\n        target_run := OLD."payrollrun_id";\n    ELSE\n        target_run := NEW."payrollrun_id";\n    END IF;\n\n    IF TG_OP = \'UPDATE\' THEN\n\n        IF NEW."payrollrun_id"\n           IS DISTINCT FROM OLD."payrollrun_id" THEN\n\n            RAISE EXCEPTION\n                \'Payroll membership run reassignment prohibited\'\n                USING ERRCODE = \'23514\';\n\n        END IF;\n\n    END IF;\n\n    SELECT stage\n      INTO current_stage\n      FROM "banking_payrollworkflow"\n     WHERE "run_id" = target_run\n       FOR UPDATE;\n\n    IF FOUND AND current_stage <> \'calculated\' THEN\n\n        RAISE EXCEPTION\n            \'Submitted payroll membership is immutable\'\n            USING ERRCODE = \'23514\';\n\n    END IF;\n\n    IF TG_OP = \'DELETE\' THEN\n        RETURN OLD;\n    END IF;\n\n    RETURN NEW;\nEND;\n$$;\n\nCREATE TRIGGER s360_payroll_membership_stage_guard\nBEFORE INSERT OR UPDATE OR DELETE\nON "payroll_runs_salaries"\nFOR EACH ROW\nEXECUTE FUNCTION s360_payroll_membership_stage_guard();\n\nALTER TABLE "payroll_runs_salaries"\nENABLE ALWAYS TRIGGER s360_payroll_membership_stage_guard;\n', '\nDROP TRIGGER s360_payroll_membership_stage_guard\nON "payroll_runs_salaries";\n\nDROP FUNCTION s360_payroll_membership_stage_guard();\n'),
+    ]

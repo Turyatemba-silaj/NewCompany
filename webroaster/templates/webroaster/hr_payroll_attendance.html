@@ -1,0 +1,18 @@
+{% extends "webroaster/base.html" %}
+{% block content %}
+<h1>Operations — Verify attendance</h1>
+<p>Review physical attendance individually. Only verified evidence can qualify for payroll; no self-verification.</p>
+<form method="get">
+<label>Organization <select name="organization_id" required><option value="">Choose organization</option>
+{% for org in organizations %}<option value="{{ org.pk }}"{% if selected.pk == org.pk %} selected{% endif %}>{{ org.name }}</option>{% endfor %}</select></label>
+<label>Work date <input type="date" name="date" value="{{ day|date:'Y-m-d' }}" required></label>
+<button type="submit">Review</button>
+</form>
+{% if selected %}
+<table><thead><tr><th>Site</th><th>Shift</th><th>Scheduled employee</th><th>Actual employee</th><th>Present</th><th>Reason</th><th>Action</th></tr></thead>
+<tbody>{% for record in records %}
+<tr><td>{{ record.site }}</td><td>{{ record.shift.get_shift_type_display }}</td><td>{{ record.scheduled_guard }}</td><td>{{ record.attended_guard|default_if_none:"—" }}</td><td>{{ record.present|yesno:"Yes,No" }}</td><td>{{ record.reason }}</td>
+<td><form method="post">{% csrf_token %}<input type="hidden" name="attendance_id" value="{{ record.pk }}"><button type="submit">Verify record</button></form></td></tr>
+{% empty %}<tr><td colspan="7">No pending records within your verification jurisdiction for this date.</td></tr>{% endfor %}</tbody></table>
+{% endif %}
+{% endblock %}

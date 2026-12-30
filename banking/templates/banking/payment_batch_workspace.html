@@ -1,0 +1,64 @@
+{% extends "webroaster/base.html" %}
+{% block title %}Payroll payment batches | SECURE360{% endblock %}
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div><h1 class="mb-1">Payroll payment batches</h1><p class="text-secondary mb-0">Bank-transfer instructions, reconciliation and settlement</p></div>
+    <a class="btn btn-outline-secondary" href="{% url 'banking:index' %}">Banking dashboard</a>
+  </div>
+  <form method="get" class="card card-body mb-3">
+    <div class="d-flex flex-wrap align-items-end gap-2">
+      <div><label class="form-label" for="organization">Organization</label>
+      <select class="form-select" id="organization" name="organization_id" required>
+        <option value="">Select organization</option>
+        {% for org in orgs %}<option value="{{ org.pk }}"{% if selected.pk == org.pk %} selected{% endif %}>{{ org.name }}</option>{% endfor %}
+      </select></div>
+      <button type="submit" class="btn btn-primary">View batches</button>
+    </div>
+  </form>
+  {% if selected %}
+  {% if can_generate %}
+  <section class="card mb-3">
+    <div class="card-header"><h2 class="card-title">Approved payroll ready for payment</h2></div>
+    <div class="table-responsive"><table class="table table-vcenter mb-0">
+      <thead><tr><th>Payroll run</th><th>Period</th><th class="text-end">Net (UGX)</th><th>Funding account</th></tr></thead>
+      <tbody>
+        {% for run in run_page %}
+        <tr><td>#{{ run.run_id }}</td><td>{{ run.period_start }} – {{ run.period_end }}</td><td class="text-end">{{ run.run.total_net|floatformat:2 }}</td>
+          <td>{% if accounts %}
+            <form class="d-flex flex-wrap gap-2" method="post" action="{% url 'banking:payment_batch_generate' run.pk %}">{% csrf_token %}
+              <select name="account_id" aria-label="Funding account for payroll {{ run.run_id }}" class="form-select w-auto" required>
+                <option value="">Choose UGX account</option>{% for account in accounts %}<option value="{{ account.pk }}">{{ account.name }} ({{ account.number|slice:"-4:" }})</option>{% endfor %}
+              </select><button class="btn btn-primary" type="submit">Generate batch</button>
+            </form>{% else %}<span class="text-secondary">No eligible UGX funding account.</span>{% endif %}
+          </td></tr>
+        {% empty %}<tr><td colspan="4">No approved payroll awaiting batch generation.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+    {% if run_page.has_other_pages %}<div class="card-footer d-flex gap-2">
+      {% if run_page.has_previous %}<a href="?organization_id={{ selected.pk }}&amp;run_page={{ run_page.previous_page_number }}&amp;page={{ page.number }}">Previous</a>{% endif %}
+      <span>Page {{ run_page.number }} of {{ run_page.paginator.num_pages }}</span>
+      {% if run_page.has_next %}<a href="?organization_id={{ selected.pk }}&amp;run_page={{ run_page.next_page_number }}&amp;page={{ page.number }}">Next</a>{% endif %}
+    </div>{% endif %}
+  </section>
+  {% endif %}
+  <section class="card">
+    <div class="card-header"><h2 class="card-title">Payment batches</h2></div>
+    <div class="table-responsive"><table class="table table-vcenter mb-0">
+      <thead><tr><th>Reference</th><th>Payroll period</th><th>Employees</th><th class="text-end">Amount (UGX)</th><th>Status</th><th></th></tr></thead>
+      <tbody>{% for batch in page %}
+        <tr><td>{{ batch.reference }}</td><td>{{ batch.workflow.period_start }} – {{ batch.workflow.period_end }}</td><td>{{ batch.employee_count }}</td>
+          <td class="text-end">{{ batch.total_amount|floatformat:2 }}</td><td>{% if batch.workflow.stage == "paid" and batch.workflow.run.status == "paid" %}Paid{% else %}{{ batch.get_status_display }}{% endif %}</td>
+          <td><a class="btn btn-sm btn-outline-primary" href="{% url 'banking:payment_batch_detail' batch.pk %}">Details</a></td></tr>
+        {% empty %}<tr><td colspan="6">No payment batches in this organization.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+    {% if page.has_other_pages %}<div class="card-footer d-flex gap-2">
+      {% if page.has_previous %}<a href="?organization_id={{ selected.pk }}&amp;page={{ page.previous_page_number }}{% if run_page %}&amp;run_page={{ run_page.number }}{% endif %}">Previous</a>{% endif %}
+      <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+      {% if page.has_next %}<a href="?organization_id={{ selected.pk }}&amp;page={{ page.next_page_number }}{% if run_page %}&amp;run_page={{ run_page.number }}{% endif %}">Next</a>{% endif %}
+    </div>{% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
