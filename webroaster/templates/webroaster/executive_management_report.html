@@ -1,0 +1,6 @@
+{% extends "webroaster/base.html" %}
+{% block title %}Consolidated Management Report | SECURE360{% endblock %}
+{% block content %}
+<p><a href="{% url 'mt4_group_report' %}">Open multinational group report</a></p>
+{% include "webroaster/standard_management_report.html" with report_kind="executive" page_title="Consolidated Management Report" report_area="Executive Management" %}
+{% endblock %}

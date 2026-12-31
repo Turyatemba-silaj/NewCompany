@@ -1,0 +1,26 @@
+from django.urls import path
+from . import platform_views as v, localization_views as l, field_views as f, group_views as g, saas_views as b, saas_automation_views as x
+urlpatterns=[
+    path("platform-administration/tenant/<int:org>/subscription/automation/",x.workspace,name="mt6_workspace"),
+    path("platform-administration/tenant/<int:org>/subscription/pay/<int:invoice_id>/",x.start,name="mt6_start"),
+    path("platform-administration/tenant/<int:org>/subscription/check/<int:attempt_id>/",x.check,name="mt6_check"),
+    path("platform-administration/tenant/<int:org>/subscription/receipt/<int:receipt_id>/",x.receipt,name="mt6_receipt"),
+    path("subscription-payments/return/",x.return_page,name="mt6_return"),
+    path("api/subscription-payments/flutterwave/webhook/",x.webhook,name="mt6_webhook"),
+    path("platform-administration/subscriptions/",b.dashboard,name="mt5_dashboard"),
+    path("platform-administration/tenant/<int:org>/subscription/",b.billing,name="mt5_billing"),
+    path("platform-administration/tenant/<int:org>/subscription/invoice/<int:invoice_id>/",b.invoice,name="mt5_invoice"),
+    path("executive-management/group-report/",g.group_report,name="mt4_group_report"),
+    path("platform-administration/tenant/<int:org>/field-control/",f.control,name="mt3_control"),
+    path("field-operations/<int:org>/",f.operations,name="mt3_operations"),
+    path("api/field-sync/v1/events/",f.ingest,name="mt3_ingest"),
+    path("api/field-sync/v1/roster/",f.roster,name="mt3_roster"),
+    path("field-capture/",f.capture_page,name="mt3_capture"),
+    path("platform-administration/localization/",l.catalogue,name="mt2_catalogue"),
+    path("platform-administration/tenant/<int:org>/localization/",l.tenant_localization,name="mt2_tenant"),
+    path("platform-administration/",v.home,name="mt1_home"),
+    path("platform-administration/register/",v.create,name="mt1_create"),
+    path("platform-administration/tenant/<int:org>/",v.tenant,name="mt1_tenant"),
+    path("platform-administration/tenant/<int:org>/records/<slug:resource>/",v.record,name="mt1_record"),
+    path("platform-administration/tenant/<int:org>/reports/<slug:report>/",v.support_report,name="mt1_support_report"),
+]

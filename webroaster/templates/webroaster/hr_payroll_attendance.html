@@ -1,18 +1,57 @@
 {% extends "webroaster/base.html" %}
 {% block content %}
-<h1>Operations — Verify attendance</h1>
-<p>Review physical attendance individually. Only verified evidence can qualify for payroll; no self-verification.</p>
-<form method="get">
+<style>
+.att-review {max-width:100%;padding:18px;background:#fff;border-top:3px solid #00a65a}
+.att-review-filters {display:flex;align-items:end;gap:16px;flex-wrap:wrap;margin:18px 0}
+.att-review-filters label {display:grid;gap:6px}
+.att-review-filters input,.att-review-filters select,.att-review textarea {padding:8px;border:1px solid #cfd6df;border-radius:4px;font:inherit}
+.att-review-table {overflow-x:auto}
+.att-review-table table {width:100%;border-collapse:collapse}
+.att-review-table th,.att-review-table td {text-align:left;padding:12px 9px;border-bottom:1px solid #e5e7eb;vertical-align:top}
+.att-review-table th {background:#f4f7fa;white-space:nowrap}
+.att-review button {border:0;border-radius:4px;padding:8px 12px;cursor:pointer;background:#16764b;color:#fff}
+.att-review button.reject {background:#a52424}
+.att-review textarea {display:block;width:100%;min-width:150px;box-sizing:border-box;margin:5px 0 8px}
+.att-review .status {font-weight:bold;color:#374151}
+.att-review .hint {color:#667085}
+</style>
+<section class="att-review">
+<h1>Attendance verification</h1>
+{% if reviewer_label %}<p><strong>{{ reviewer_label }}</strong></p>{% endif %}
+<p>Operations Manager is the primary reviewer. Authorized Operations Officers and Site Supervisors may review within their assigned jurisdiction; no self-review.</p>
+<p>Approval updates eligible wage salary records. Human Resources prepares payroll, and the existing Finance workflow controls authorization and payment. Rejected and pending records are excluded.</p>
+<form method="get" class="att-review-filters">
 <label>Organization <select name="organization_id" required><option value="">Choose organization</option>
 {% for org in organizations %}<option value="{{ org.pk }}"{% if selected.pk == org.pk %} selected{% endif %}>{{ org.name }}</option>{% endfor %}</select></label>
 <label>Work date <input type="date" name="date" value="{{ day|date:'Y-m-d' }}" required></label>
-<button type="submit">Review</button>
+<label>Verification status <select name="status">
+<option value="pending"{% if status == "pending" %} selected{% endif %}>Pending</option>
+<option value="verified"{% if status == "verified" %} selected{% endif %}>Verified</option>
+<option value="rejected"{% if status == "rejected" %} selected{% endif %}>Rejected</option>
+</select></label>
+<button type="submit">Show records</button>
 </form>
 {% if selected %}
-<table><thead><tr><th>Site</th><th>Shift</th><th>Scheduled employee</th><th>Actual employee</th><th>Present</th><th>Reason</th><th>Action</th></tr></thead>
+<div class="att-review-table">
+<table><thead><tr><th>Site / shift</th><th>Scheduled employee</th><th>Actual employee</th><th>Present</th><th>Recording reason / recorder</th><th>Status</th><th>{% if status == "pending" %}Review{% else %}Decision evidence{% endif %}</th></tr></thead>
 <tbody>{% for record in records %}
-<tr><td>{{ record.site }}</td><td>{{ record.shift.get_shift_type_display }}</td><td>{{ record.scheduled_guard }}</td><td>{{ record.attended_guard|default_if_none:"—" }}</td><td>{{ record.present|yesno:"Yes,No" }}</td><td>{{ record.reason }}</td>
-<td><form method="post">{% csrf_token %}<input type="hidden" name="attendance_id" value="{{ record.pk }}"><button type="submit">Verify record</button></form></td></tr>
-{% empty %}<tr><td colspan="7">No pending records within your verification jurisdiction for this date.</td></tr>{% endfor %}</tbody></table>
+<tr><td>{{ record.site }}<div class="hint">{{ record.shift.get_shift_type_display }}</div></td>
+<td>{{ record.scheduled_guard }}</td><td>{{ record.attended_guard|default_if_none:"—" }}</td><td>{{ record.present|yesno:"Yes,No" }}</td>
+<td>{{ record.reason|default:"—" }}<div class="hint">{{ record.recorded_by|default_if_none:"Unknown recorder" }}</div></td>
+<td class="status">{{ record.get_verification_status_display }}</td>
+<td>{% if status == "pending" %}
+<form method="post" action="?organization_id={{ selected.pk }}&amp;date={{ day|date:'Y-m-d' }}&amp;status=pending">
+{% csrf_token %}<input type="hidden" name="attendance_id" value="{{ record.pk }}">
+<label>Review note (required for rejection)<textarea name="reason" rows="2" maxlength="500"></textarea></label>
+<button type="submit" name="decision" value="approve">Approve</button>
+<button class="reject" type="submit" name="decision" value="reject">Reject</button>
+</form>
+{% else %}
+{% if record.reviewed_at %}{{ record.reviewed_by_employee }} ({{ record.reviewed_by_user }})<div>{{ record.reviewed_at }}</div><div>{{ record.review_reason|default:"No note" }}</div>
+{% else %}Legacy decision{% if record.verified_by %}: {{ record.verified_by }} — {{ record.verified_at }}{% endif %}{% endif %}
+{% endif %}</td></tr>
+{% empty %}<tr><td colspan="7">No {{ status }} records within your verification jurisdiction for this date.</td></tr>{% endfor %}</tbody></table>
+</div>
 {% endif %}
+</section>
 {% endblock %}

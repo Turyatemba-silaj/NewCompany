@@ -1,0 +1,42 @@
+{% extends "enterprise/platform/base.html" %}{% block content %}
+<a href="{% url 'mt1_tenant' org.pk %}">Back to {{ org.name }}</a>
+<h1>Field attendance and devices</h1>
+<div class="notice">{{ org.name }} · {% if platform %}Read-only support view{% else %}Tenant configuration{% endif %}. Captured evidence is not verified attendance or payroll. NFC and biometric adapters require separately validated hardware and local matching.</div>
+{% if once and not platform %}<div class="panel"><h2>One-time {% if kind == 'device' %}device credential{% else %}opaque subject reference{% endif %}</h2><p>Store securely on the intended device. Do not email, paste into ChatGPT, or include in evidence files. This value cannot be recovered from SECURE360.</p><p style="overflow-wrap:anywhere"><code>{{ once }}</code></p><a class="btn" href="{% url 'mt3_control' org.pk %}">Clear credential from page</a></div>{% endif %}
+<div class="panel"><h2>Site capture policies</h2><div class="scroll"><table><thead><tr><th>Site</th><th>Revision</th><th>Radius (m)</th><th>Max accuracy (m)</th><th>Time zone</th><th>Effective from</th></tr></thead><tbody>{% for p in policies %}<tr><td>{{ p.site.site_name }}</td><td>{{ p.pk }}</td><td>{{ p.radius_m }}</td><td>{{ p.max_accuracy_m }}</td><td>{{ p.time_zone }}</td><td>{{ p.effective_from }}</td></tr>{% empty %}<tr><td colspan="6">No site policies recorded.</td></tr>{% endfor %}</tbody></table></div>
+{% if not platform %}<div class="s360-modal-action"><button type="button" class="s360-modal-trigger" data-s360-open="s360-policy" aria-haspopup="dialog" aria-controls="s360-policy" hidden>Record policy</button></div>
+<dialog id="s360-policy" class="s360-dialog" aria-labelledby="s360-policy-title" open data-auto-open="{% if policy_form.errors %}true{% endif %}">
+<div class="s360-dialog-heading"><h2 id="s360-policy-title">Record site policy revision</h2><button class="s360-dialog-x" type="button" aria-label="Close Record site policy revision" data-s360-close hidden>&times;</button></div>
+<form method="post">
+<div class="s360-dialog-fields">{% csrf_token %}<input type="hidden" name="action" value="policy">{{ policy_form.as_p }}</div>
+<div class="s360-dialog-footer"><button type="button" class="s360-dialog-cancel" data-s360-close hidden>Cancel</button><button type="submit">Record policy</button></div>
+</form></dialog>{% endif %}</div>
+<div class="panel"><h2>Enrolled devices</h2><div class="scroll"><table><thead><tr><th>Device</th><th>Site</th><th>Mode</th><th>Valid until</th><th>Enabled</th></tr></thead><tbody>{% for d in devices %}<tr><td>{{ d.name }}<br><small>{{ d.pk }}</small></td><td>{{ d.site.site_name }}</td><td>{{ d.get_mode_display }}</td><td>{{ d.valid_until }}</td><td>{{ d.active|yesno:"Yes,No" }}</td></tr>{% empty %}<tr><td colspan="5">No enrolled devices.</td></tr>{% endfor %}</tbody></table></div>{% if not platform %}<div class="s360-action-row"><div class="s360-modal-action"><button type="button" class="s360-modal-trigger" data-s360-open="s360-device" aria-haspopup="dialog" aria-controls="s360-device" hidden>Enroll device</button></div>
+<dialog id="s360-device" class="s360-dialog" aria-labelledby="s360-device-title" open data-auto-open="{% if device_form.errors %}true{% endif %}">
+<div class="s360-dialog-heading"><h2 id="s360-device-title">Enroll device</h2><button class="s360-dialog-x" type="button" aria-label="Close Enroll device" data-s360-close hidden>&times;</button></div>
+<form method="post">
+<div class="s360-dialog-fields">{% csrf_token %}<input type="hidden" name="action" value="device">{{ device_form.as_p }}</div>
+<div class="s360-dialog-footer"><button type="button" class="s360-dialog-cancel" data-s360-close hidden>Cancel</button><button type="submit">Enroll device</button></div>
+</form></dialog><div class="s360-modal-action"><button type="button" class="s360-modal-trigger" data-s360-open="s360-revoke-device" aria-haspopup="dialog" aria-controls="s360-revoke-device" hidden>Revoke device</button></div>
+<dialog id="s360-revoke-device" class="s360-dialog" aria-labelledby="s360-revoke-device-title" open data-auto-open="{% if revoke_device_form.errors %}true{% endif %}">
+<div class="s360-dialog-heading"><h2 id="s360-revoke-device-title">Revoke device</h2><button class="s360-dialog-x" type="button" aria-label="Close Revoke device" data-s360-close hidden>&times;</button></div>
+<form method="post">
+<div class="s360-dialog-fields">{% csrf_token %}<input type="hidden" name="action" value="revoke_device">{{ revoke_device_form.as_p }}</div>
+<div class="s360-dialog-footer"><button type="button" class="s360-dialog-cancel" data-s360-close hidden>Cancel</button><button type="submit" class="secondary">Revoke device</button></div>
+</form></dialog></div>{% endif %}</div>
+<div class="panel"><h2>Opaque NFC / biometric bindings</h2><table><thead><tr><th>Binding</th><th>Device</th><th>Employee number</th><th>Active</th></tr></thead><tbody>{% for b in bindings %}<tr><td>{{ b.pk }}</td><td>{{ b.device.name }}</td><td>{{ b.employee.employee_number }}</td><td>{{ b.active|yesno:"Yes,No" }}</td></tr>{% empty %}<tr><td colspan="4">No bindings enrolled.</td></tr>{% endfor %}</tbody></table>{% if not platform %}<div class="s360-action-row"><div class="s360-modal-action"><button type="button" class="s360-modal-trigger" data-s360-open="s360-subject" aria-haspopup="dialog" aria-controls="s360-subject" hidden>Enroll binding</button></div>
+<dialog id="s360-subject" class="s360-dialog" aria-labelledby="s360-subject-title" open data-auto-open="{% if subject_form.errors %}true{% endif %}">
+<div class="s360-dialog-heading"><h2 id="s360-subject-title">Enroll binding</h2><button class="s360-dialog-x" type="button" aria-label="Close Enroll binding" data-s360-close hidden>&times;</button></div>
+<form method="post">
+<div class="s360-dialog-fields">{% csrf_token %}<input type="hidden" name="action" value="subject">{{ subject_form.as_p }}</div>
+<div class="s360-dialog-footer"><button type="button" class="s360-dialog-cancel" data-s360-close hidden>Cancel</button><button type="submit">Enroll binding</button></div>
+</form></dialog><div class="s360-modal-action"><button type="button" class="s360-modal-trigger" data-s360-open="s360-revoke-subject" aria-haspopup="dialog" aria-controls="s360-revoke-subject" hidden>Revoke binding</button></div>
+<dialog id="s360-revoke-subject" class="s360-dialog" aria-labelledby="s360-revoke-subject-title" open data-auto-open="{% if revoke_subject_form.errors %}true{% endif %}">
+<div class="s360-dialog-heading"><h2 id="s360-revoke-subject-title">Revoke binding</h2><button class="s360-dialog-x" type="button" aria-label="Close Revoke binding" data-s360-close hidden>&times;</button></div>
+<form method="post">
+<div class="s360-dialog-fields">{% csrf_token %}<input type="hidden" name="action" value="revoke_subject">{{ revoke_subject_form.as_p }}</div>
+<div class="s360-dialog-footer"><button type="button" class="s360-dialog-cancel" data-s360-close hidden>Cancel</button><button type="submit" class="secondary">Revoke binding</button></div>
+</form></dialog></div>{% endif %}</div>
+<div class="panel"><h2>Recent field evidence (up to 100)</h2>{% include "enterprise/platform/field_events.html" %}</div>
+{% if not platform %}<div class="panel"><h2>Field workflow</h2><p>Use a separate device session at <a href="{% url 'mt3_capture' %}">GPS capture</a>. Authorized operations staff use <code>{% url 'mt3_operations' org.pk %}</code>, then independent verification in the existing attendance queue. Platform and tenant administrators do not receive those decision rights.</p></div>{% endif %}
+{% endblock %}

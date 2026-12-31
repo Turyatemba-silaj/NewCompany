@@ -69,3 +69,20 @@ urlpatterns = [
 # SECURE360 ADM.1 - scoped administration workspace
 from django.urls import include as s360_adm_include, path as s360_adm_path
 urlpatterns = [s360_adm_path("administration/", s360_adm_include("enterprise.administration.urls"))] + urlpatterns
+
+# Executive Management consolidated reporting (read-only).
+from django.urls import path as s360_exec_path
+from webroaster.executive_management_report import consolidated_report
+urlpatterns = [s360_exec_path("executive-management/consolidated-report/", consolidated_report, name="s360_executive_report")] + urlpatterns
+
+# Scoped Finance and Accounting reporting suite
+from webroaster.integrated_financial_reports import financial_reports as s360_integrated_financial_reports
+urlpatterns = [s360_exec_path("finance/integrated-reports/", s360_integrated_financial_reports, name="s360_integrated_financial_reports")] + urlpatterns
+
+# FIN.1 accounting ledger
+from webroaster.fin1_views import ledger as fin1_ledger
+urlpatterns = [path("finance/general-ledger/", fin1_ledger, name="s360_fin1")] + urlpatterns
+
+# MT.1 platform/tenant administration workspace
+from enterprise.platform_urls import urlpatterns as mt1_patterns
+urlpatterns = list(mt1_patterns) + urlpatterns

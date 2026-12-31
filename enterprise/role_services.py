@@ -25,6 +25,11 @@ ALLOWED_APPS = {
 }
 
 PROTECTED_MODELS = {
+    "platformauthority", "tenantadministrator", "tenantsubscription",
+    "saasplan", "saasaccount", "saasterm", "saasinvoice", "saasreceipt",
+    "saasautomationpolicy", "saaspaymentattempt", "saasbillingnotice",
+    "fieldsitepolicy", "fielddevice", "fieldsubject", "fieldcapture", "fieldreconciliation", "fielddisposition",
+    "localizationcountry", "localizationcurrency", "tenantlocalization", "tenantstatutoryrule", "tenantexchangerate",
     "workflowexecutionrecord",
     "employeeidentity",
     "enterpriserole",

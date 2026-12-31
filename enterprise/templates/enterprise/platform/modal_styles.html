@@ -1,0 +1,32 @@
+<style>
+/* Shared medium-width data-entry dialogs; ordinary report filters are untouched. */
+.s360-modal-trigger[hidden],.s360-dialog [hidden]{display:none!important}
+.s360-action-row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px;margin-top:12px}
+.s360-modal-action{display:inline-block;margin:6px 9px 6px 0}
+.s360-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.s360-profile{margin:0 0 12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 24px}
+.s360-profile dt{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#526579;font-weight:600}
+.s360-profile dd{margin:4px 0;color:#19283a;overflow-wrap:anywhere;white-space:pre-wrap}
+.s360-dialog{box-sizing:border-box;width:min(640px,calc(100% - 32px));max-width:640px;padding:0;border:1px solid #cbd5e1;border-radius:12px;background:white;color:#19283a;position:static;margin:12px auto 18px;box-shadow:0 12px 40px rgba(15,35,65,.14)}
+.s360-dialog:not([open]){display:none}
+.s360-dialog:modal{position:fixed;inset:0;margin:auto;width:min(640px,calc(100% - 32px));max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;box-shadow:0 22px 70px rgba(15,35,65,.34)}
+.s360-dialog::backdrop{background:rgba(15,30,53,.54)}
+.s360-dialog-heading{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 22px;border-bottom:1px solid #e1e8f0;background:#112e56;color:#fff}
+.s360-dialog-heading h2{margin:0;font-size:18px;line-height:1.35;color:white}
+.s360-dialog-heading .s360-dialog-x{padding:2px 9px;min-width:34px;min-height:34px;background:transparent;color:#fff;border:1px solid #879eb9;border-radius:6px;font-size:23px;line-height:1}
+.s360-dialog-fields{padding:16px 22px 20px}
+.s360-dialog-fields label{font-weight:600;margin:12px 0 4px;color:#23374e;font-size:14px}
+.s360-dialog-fields label:first-child{margin-top:0}
+.s360-dialog-fields input:not([type=hidden]):not([type=checkbox]):not([type=radio]),.s360-dialog-fields textarea,.s360-dialog-fields select{width:100%;box-sizing:border-box;padding:9px 11px;min-height:40px;border:1px solid #b5c3d2;border-radius:6px;font:inherit;color:#19283a;background:white}
+.s360-dialog-fields input[type=checkbox],.s360-dialog-fields input[type=radio]{width:auto}
+.s360-dialog-fields textarea{min-height:76px;resize:vertical}
+.s360-dialog-fields p{margin:0 0 10px}
+.s360-dialog-fields .helptext{display:block;margin:5px 0;color:#566779;font-size:12px}
+.s360-dialog-fields .errorlist{color:#991b1b;background:#fef2f2;padding:8px 10px 8px 28px;border-radius:5px;font-size:13px}
+.s360-dialog-fields [aria-invalid=true]{border-color:#b91c1c}
+.s360-dialog-footer{padding:14px 22px;border-top:1px solid #e1e8f0;background:#f6f8fb;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;position:sticky;bottom:0}
+.s360-dialog button.s360-dialog-cancel{background:white;color:#153c70;border:1px solid #bac8d8}
+.s360-dialog button:focus-visible,.s360-dialog :is(input,select,textarea):focus-visible,.s360-modal-trigger:focus-visible{outline:3px solid #35a0a7;outline-offset:2px}
+html.s360-modal-active{overflow:hidden}
+@media(max-width:520px){.s360-dialog:modal{width:calc(100% - 20px);max-height:calc(100dvh - 20px)}.s360-dialog-heading,.s360-dialog-fields,.s360-dialog-footer{padding-left:15px;padding-right:15px}.s360-profile{grid-template-columns:1fr}.s360-dialog-footer button{flex:1}}
+</style>

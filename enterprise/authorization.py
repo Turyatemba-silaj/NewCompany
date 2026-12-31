@@ -171,7 +171,7 @@ def authorize(
         available_role_permissions().filter(
             content_type__app_label=app_label,
             codename=codename,
-        ).values_list("pk", flat=True)[:2]
+        ).values_list("pk", "content_type__model")[:2]
     )
 
     if len(permission_ids) != 1:
@@ -179,7 +179,11 @@ def authorize(
             "INVALID_PROTECTED_OR_AMBIGUOUS_PERMISSION"
         )
 
-    permission_id = permission_ids[0]
+    permission_id, permission_model = permission_ids[0]
+
+    from enterprise.saas_services import permits, module_for_permission
+    if not permits(organization_id, module_for_permission(app_label, permission_model, codename)):
+        return deny("SUBSCRIPTION_MODULE_UNAVAILABLE")
 
     grants = UserScopeGrant.objects.filter(
         user_id=actor.pk,

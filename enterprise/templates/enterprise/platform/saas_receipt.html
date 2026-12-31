@@ -1,0 +1,10 @@
+{% extends "enterprise/platform/base.html" %}{% block content %}
+<style>@media print{header,.no-print{display:none!important}body{background:white}main{max-width:100%;margin:0;padding:0}.panel{border:0;box-shadow:none}}</style>
+<p class="no-print"><a href="{% url 'mt6_workspace' org.pk %}">Back to payments</a> · Use Ctrl+P to print or save as PDF</p>
+<div class="panel"><h1>{% if r.reverses_id %}SECURE360 subscription reversal evidence{% else %}SECURE360 subscription payment receipt{% endif %}</h1>
+<div class="notice">{% if verified %}Provider-verified payment{% else %}Recorded external payment evidence{% endif %} · {{ r.reference }}</div>
+<div class="grid"><div><h2>Organization</h2><p><strong>{{ org.name }}</strong><br>{{ org.code }}</p></div><div><h2>Receipt details</h2><p>Invoice: {{ r.invoice.number }}<br>Transaction date: {{ r.received_on|date:"d M Y" }}<br>Currency: {{ r.invoice.currency_id }}</p></div></div>
+<table><thead><tr><th>Description</th><th>Signed amount ({{ r.invoice.currency_id }})</th></tr></thead><tbody><tr><td>Subscription payment evidence</td><td>{{ r.amount|floatformat:"-4g" }}</td></tr></tbody></table>
+{% if r.reverses_id %}<p>Reverses {{ r.reverses.reference }}. No refund is initiated by this record.</p>{% endif %}
+<p class="muted">This is subscription payment evidence, not a bank settlement statement or statutory tax receipt. Reversals and adjustments remain separate retained records.</p>
+</div>{% endblock %}

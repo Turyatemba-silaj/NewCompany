@@ -1246,6 +1246,10 @@ class Deployment(models.Model):
                             shift__shift_type=shift_type,
                         ).first()
                         if existing_attendance:
+                            # A deployment sync may only maintain unrecorded placeholders.
+                            if existing_attendance.verification_status != "pending" or existing_attendance.recorded_by_id is not None:
+                                created_counts["skipped"] += 1
+                                continue
                             if existing_attendance.site_id == self.site_id:
                                 existing_attendance.roster_assignment = assignment
                                 existing_attendance.deployment = self
@@ -1569,6 +1573,10 @@ class Attendance(models.Model):
     verified_by = models.ForeignKey("Employee", on_delete=models.SET_NULL, blank=True, null=True, related_name="verified_attendance_records")
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, blank=True, null=True, related_name="recorded_attendance_records")
     verified_at = models.DateTimeField(blank=True, null=True)
+    reviewed_by_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, blank=True, null=True, related_name="+", editable=False)
+    reviewed_by_employee = models.ForeignKey("Employee", on_delete=models.PROTECT, blank=True, null=True, related_name="+", editable=False)
+    reviewed_at = models.DateTimeField(blank=True, null=True, editable=False)
+    review_reason = models.CharField(max_length=500, blank=True, default="", editable=False)
     check_in_latitude = models.DecimalField(max_digits=10, decimal_places=7, blank=True, null=True)
     check_in_longitude = models.DecimalField(max_digits=10, decimal_places=7, blank=True, null=True)
     check_out_latitude = models.DecimalField(max_digits=10, decimal_places=7, blank=True, null=True)
@@ -1586,13 +1594,14 @@ class Attendance(models.Model):
 
     @staticmethod
     def refresh_salary_for(employee):
-        if employee is None:
+        # Attendance review updates wage records, not finance recovery or payment.
+        if employee is None or employee.role not in {"guard", "supervisor"} or employee.uses_fixed_monthly_salary:
             return
         salary, _created = Salary.objects.get_or_create(
             employee=employee,
             defaults={"basic_salary": Decimal("0.00")},
         )
-        salary.process_payroll()
+        salary.save(update_fields=["basic_salary", "overtime_pay", "updated_at"])
 
     def impacted_salary_employees(self):
         employees = [self.employee, self.scheduled_guard, self.attended_guard]
@@ -1609,18 +1618,14 @@ class Attendance(models.Model):
     def save(self, *args, **kwargs):
         from django.core.exceptions import PermissionDenied
 
-        if self.verification_status == "verified":
-            raise PermissionDenied(
-                "Use the scoped attendance verification service."
-            )
+        if self.verification_status in {"verified", "rejected"}:
+            raise PermissionDenied("Use the scoped attendance review service.")
 
         if self.pk and type(self).objects.filter(
             pk=self.pk,
-            verification_status="verified",
+            verification_status__in=("verified", "rejected"),
         ).exists():
-            raise PermissionDenied(
-                "Verified attendance is immutable."
-            )
+            raise PermissionDenied("Reviewed attendance is immutable.")
         if self.present and self.attended_guard_id is None:
             self.attended_guard = self.scheduled_guard
         if self.attended_guard_id:
@@ -1628,17 +1633,21 @@ class Attendance(models.Model):
         elif self.scheduled_guard_id:
             self.employee = self.scheduled_guard
         self.full_clean()
-        impacted_employees = list(self.impacted_salary_employees())
+        from webroaster.local_single_admin_attendance import defer_local_pending_payroll_refresh
+        # Preserve local recording policy validation. All unreviewed attendance
+        # is excluded from wage refresh, not just the local recording path.
+        defer_local_pending_payroll_refresh(self)
         super().save(*args, **kwargs)
-        for employee in impacted_employees:
-            self.refresh_salary_for(employee)
 
     def delete(self, *args, **kwargs):
-        impacted_employees = list(self.impacted_salary_employees())
-        result = super().delete(*args, **kwargs)
-        for employee in impacted_employees:
-            self.refresh_salary_for(employee)
-        return result
+        from django.core.exceptions import PermissionDenied
+        if self.verification_status in {"verified", "rejected"} or (
+            self.pk and type(self).objects.filter(
+                pk=self.pk, verification_status__in=("verified", "rejected"),
+            ).exists()
+        ):
+            raise PermissionDenied("Reviewed attendance is immutable.")
+        return super().delete(*args, **kwargs)
 
     @staticmethod
     def employee_has_deployment_area(employee, site, work_date):
@@ -1659,7 +1668,8 @@ class Attendance(models.Model):
     @property
     def is_payable_shift(self):
         return bool(
-            self.present
+            self.verification_status == "verified"
+            and self.present
             and self.attended_guard_id
             and self.employee_has_deployment_area(self.attended_guard, self.site, self.date)
         )

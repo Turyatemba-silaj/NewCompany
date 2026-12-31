@@ -1143,20 +1143,21 @@ def model_list(request, model_name):
 
         if request.method == "POST":
             from django.core.exceptions import PermissionDenied as AttendanceDenied
-            from webroaster.secure_attendance_services import locked_identity, locked_site_owner, has_explicit_site_eligibility
-            from webroaster.scoped_attendance_views import lock_scope
+            from webroaster.secure_attendance_services import (
+                locked_recording_authority, require_delegated_record_editable,
+            )
+            from webroaster.local_single_admin_attendance import (
+                LocalRecordingPolicy, SOURCE as LOCAL_RECORDING_SOURCE, payroll_snapshot,
+                verify_payroll_unchanged, audit_recording, pending_local_recording,
+            )
             if not selected_site or not mark_day or mark_day > timezone.localdate():
                 raise AttendanceDenied("Valid site and non-future date required.")
             with transaction.atomic():
-                selected_site, organization_id = locked_site_owner(selected_site.pk)
-                actor = lock_scope(request.user, organization_id, (
-                    "webroaster.view_attendance", "webroaster.add_attendance", "webroaster.change_attendance",
-                ))
-                _, recorder_employee, _ = locked_identity(user=actor, organization_id=organization_id)
-                if recorder_employee.role not in ("supervisor", "manager", "operations_officer"):
-                    raise AttendanceDenied("Attendance recorder role required.")
-                if not has_explicit_site_eligibility(employee_id=recorder_employee.pk, site=selected_site, work_date=mark_day):
-                    raise AttendanceDenied("Recorder outside deployment jurisdiction.")
+                selected_site, organization_id, actor, recording_delegation = locked_recording_authority(
+                    user=request.user, site_id=selected_site.pk, work_date=mark_day, request=request,
+                )
+                local_policy = recording_delegation if isinstance(recording_delegation, LocalRecordingPolicy) else None
+                payroll_before = payroll_snapshot() if local_policy is not None else None
 
 
 
@@ -1248,7 +1249,13 @@ def model_list(request, model_name):
 
 
 
-                    current_attendance = Attendance.objects.filter(
+                    if recording_delegation is not None:
+                        expected_client_id = (selected_site.contract.client_id
+                                              if selected_site.contract_id else selected_site.client_id)
+                        if not expected_client_id or deployment.client_id != expected_client_id:
+                            raise AttendanceDenied("Deployment client ownership mismatch.")
+                    attendance_queryset = Attendance.objects.select_for_update(of=("self",))
+                    current_attendance = attendance_queryset.filter(
 
 
 
@@ -1272,6 +1279,15 @@ def model_list(request, model_name):
 
 
 
+                    if current_attendance is not None and (
+                        current_attendance.verification_status != "pending"
+                        or current_attendance.recorded_by_id not in (None, actor.pk)
+                    ):
+                        raise AttendanceDenied("Only your own pending or unrecorded attendance may be edited.")
+                    if recording_delegation is not None:
+                        if current_attendance is not None and current_attendance.site_id != selected_site.pk:
+                            raise AttendanceDenied("Existing attendance site mismatch.")
+                        require_delegated_record_editable(current_attendance, actor)
                     if current_attendance and any(
                         employee.organization_id != organization_id
                         for employee in current_attendance.impacted_salary_employees()
@@ -1397,71 +1413,73 @@ def model_list(request, model_name):
 
 
 
-                        Attendance.objects.update_or_create(
+                        with pending_local_recording(local_policy, actor):
+                            attendance_record, attendance_created = Attendance.objects.update_or_create(
 
 
 
-                            deployment=deployment,
+                                deployment=deployment,
 
 
 
-                            date=mark_day,
+                                date=mark_day,
 
 
 
-                            shift=shift,
+                                shift=shift,
 
 
 
-                            scheduled_guard=scheduled_guard,
+                                scheduled_guard=scheduled_guard,
 
 
 
-                            defaults={
+                                defaults={
 
 
 
-                                "site": selected_site,
+                                    "site": selected_site,
 
 
 
-                                "attended_guard": attended_guard,
+                                    "attended_guard": attended_guard,
 
 
 
-                                "present": present,
+                                    "present": present,
 
 
 
-                                "reason": request.POST.get(f"reason_{row_key}", ""),
+                                    "reason": request.POST.get(f"reason_{row_key}", ""),
 
 
 
-                                "employee": employee,
+                                    "employee": employee,
 
 
 
-                                "recorded_by": request.user,
+                                    "recorded_by": actor,
+                                    **({"attendance_source": LOCAL_RECORDING_SOURCE if local_policy is not None else "manual"} if recording_delegation is not None else {}),
 
 
 
-                                "time_in": shift.start_time,
+                                    "time_in": shift.start_time,
 
 
 
-                                "time_out": shift.end_time,
+                                    "time_out": shift.end_time,
 
 
 
-                                "remarks": "",
+                                    "remarks": "",
 
 
 
-                            },
+                                },
 
 
 
-                        )
+                            )
 
 
 
@@ -1485,6 +1503,9 @@ def model_list(request, model_name):
 
 
 
+                    if local_policy is not None:
+                        audit_recording(policy=local_policy, actor=actor, attendance=attendance_record,
+                                        created=attendance_created)
                     saved_count += 1
 
 
@@ -1492,11 +1513,13 @@ def model_list(request, model_name):
 
 
 
+                if local_policy is not None:
+                    verify_payroll_unchanged(payroll_before)
                 if saved_count:
 
 
 
-                    messages.success(request, f"{saved_count} attendance record(s) saved.")
+                    messages.success(request, f"{saved_count} attendance record(s) submitted for verification. Payroll is unchanged.")
 
 
 
@@ -1797,6 +1820,18 @@ def model_list(request, model_name):
 
 
                                 "row_key": row_key,
+                                "review_status": (
+                                    attendance.get_verification_status_display()
+                                    if attendance and (attendance.recorded_by_id or attendance.verification_status != "pending")
+                                    else "Not recorded"
+                                ),
+                                "review_reason": attendance.review_reason if attendance else "",
+                                "recordable": (
+                                    not attendance or (
+                                        attendance.verification_status == "pending"
+                                        and attendance.recorded_by_id in (None, request.user.pk)
+                                    )
+                                ),
 
 
 
@@ -1889,6 +1924,7 @@ def model_list(request, model_name):
 
 
             "roster_rows": roster_rows,
+            "has_recordable_rows": any(row["recordable"] for row in roster_rows),
 
 
 

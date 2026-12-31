@@ -1775,3 +1775,123 @@ from enterprise.configuration_models import (
     BranchConfiguration,
     ConfigurationChangeLog,
 )
+
+# Attendance recording delegation is a distinct, narrowly scoped authority.
+# It never creates a Django group permission or an organization-wide scope grant.
+class AttendanceRecorderDelegation(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    identity = models.ForeignKey("enterprise.EmployeeIdentity", on_delete=models.PROTECT,
+                                 related_name="attendance_recording_delegations")
+    organization = models.ForeignKey("enterprise.Organization", on_delete=models.PROTECT,
+                                     related_name="+")
+    site = models.ForeignKey("webroaster.Site", on_delete=models.PROTECT, related_name="+")
+    approved_by = models.ForeignKey(identity_settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                   related_name="+")
+    approved_at = models.DateTimeField()
+    approval_reason = models.TextField()
+    valid_from = models.DateTimeField()
+    valid_until = models.DateTimeField()
+    work_date_from = models.DateField()
+    work_date_until = models.DateField()
+    is_active = models.BooleanField(default=True)
+    revoked_by = models.ForeignKey(identity_settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                  null=True, blank=True, related_name="+")
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revocation_reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        default_permissions = ()
+        constraints = [
+            models.CheckConstraint(condition=models.Q(valid_until__gt=models.F("valid_from")),
+                                   name="ent_attdel_valid_window"),
+            models.CheckConstraint(condition=models.Q(work_date_until__gte=models.F("work_date_from")),
+                                   name="ent_attdel_work_window"),
+            models.CheckConstraint(
+                condition=(models.Q(is_active=True, revoked_by__isnull=True, revoked_at__isnull=True)
+                           | models.Q(is_active=False, revoked_by__isnull=False, revoked_at__isnull=False)),
+                name="ent_attdel_revocation_state"),
+            models.UniqueConstraint(fields=["identity", "organization", "site"],
+                                    condition=models.Q(is_active=True), name="ent_attdel_one_active"),
+        ]
+
+    def clean(self):
+        from django.utils import timezone
+        super().clean()
+        if not (self.approval_reason or "").strip():
+            raise ValidationError("Delegation approval evidence is required.")
+        if self.approved_at and self.approved_at > timezone.now():
+            raise ValidationError("Delegation approval cannot be future-dated.")
+        if self.valid_from and self.approved_at and self.valid_from < self.approved_at:
+            raise ValidationError("Recording authority cannot be backdated.")
+        if self.valid_from and self.valid_until and self.valid_until <= self.valid_from:
+            raise ValidationError("Delegation expiry must follow activation.")
+        if self.work_date_from and self.work_date_until and self.work_date_until < self.work_date_from:
+            raise ValidationError("Invalid authorized attendance date range.")
+        if self.identity_id and self.approved_by_id and self.identity.user_id == self.approved_by_id:
+            raise ValidationError("A recorder cannot approve their own delegation.")
+        if self.is_active and self.approved_by_id:
+            if not (self.approved_by.is_active and self.approved_by.is_staff and self.approved_by.is_superuser):
+                raise ValidationError("An independent active platform administrator is required.")
+        if self.is_active and self.identity_id and self.organization_id:
+            ident = self.identity
+            if not (ident.is_active and ident.verified_by_id and ident.verified_at
+                    and ident.verified_by_id != ident.user_id and ident.verification_reason.strip()
+                    and ident.verified_at <= timezone.now() and ident.revoked_by_id is None
+                    and ident.revoked_at is None and ident.user.is_active and ident.user.is_staff
+                    and ident.employee.organization_id == self.organization_id
+                    and ident.employee.status == "active" and ident.employee.role == "hr_officer"
+                    and self.organization.is_active):
+                raise ValidationError("Verified active HR identity in the same organization required.")
+        if self.is_active and self.site_id and self.organization_id:
+            site = self.site
+            client = site.client
+            if site.contract_id:
+                contract_client = site.contract.client
+                if client is not None and client.pk != contract_client.pk:
+                    raise ValidationError("Ambiguous site ownership.")
+                client = contract_client
+            if not client or client.organization_id != self.organization_id or site.status != "active":
+                raise ValidationError("Active site in the same organization required.")
+        if self.is_active and (self.revoked_by_id or self.revoked_at):
+            raise ValidationError("Active delegation cannot be revoked.")
+        if not self.is_active:
+            if not (self.revoked_by_id and self.revoked_at and (self.revocation_reason or "").strip()):
+                raise ValidationError("Revocation actor, timestamp and reason are required.")
+            if self.approved_at and self.revoked_at < self.approved_at:
+                raise ValidationError("Revocation precedes approval.")
+            if self.identity_id and self.revoked_by_id == self.identity.user_id:
+                raise ValidationError("Independent delegation revoker required.")
+        if self.pk:
+            previous = type(self).objects.filter(pk=self.pk).first()
+            if previous is None:
+                raise ValidationError("Delegation history is unavailable.")
+            immutable = ("identity_id", "organization_id", "site_id", "approved_by_id",
+                         "approved_at", "approval_reason", "valid_from", "valid_until",
+                         "work_date_from", "work_date_until")
+            if any(getattr(previous, name) != getattr(self, name) for name in immutable):
+                raise ValidationError("Delegation approval and scope are immutable.")
+            if not previous.is_active:
+                raise ValidationError("Revoked delegations cannot be altered or reactivated.")
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Delegation evidence must be retained.")
+
+
+# MT.1 explicit platform administration models
+from .platform_models import PlatformAuthority, TenantAdministrator, TenantSubscription
+
+# MT.2 jurisdiction and currency reference configuration
+from .localization_models import LocalizationCountry, LocalizationCurrency, TenantLocalization, TenantStatutoryRule, TenantExchangeRate
+
+# MT.3 field capture and reconciliation
+from .field_models import FieldSitePolicy, FieldDevice, FieldSubject, FieldCapture, FieldReconciliation, FieldDisposition
+
+# MT.5 separate platform subscription billing
+from .saas_models import SaasPlan, SaasAccount, SaasTerm, SaasInvoice, SaasReceipt
+
+from enterprise.saas_automation_models import SaasAutomationPolicy, SaasPaymentAttempt, SaasBillingNotice

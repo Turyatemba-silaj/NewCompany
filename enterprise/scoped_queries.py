@@ -45,13 +45,14 @@ def eligible_grants(user, permission):
         available_role_permissions().filter(
             content_type__app_label=app_label,
             codename=codename
-        ).values_list("pk", flat=True)[:2]
+        ).values_list("pk", "content_type__model")[:2]
     )
 
     if len(permissions) != 1:
         return empty
 
-    permission_id = permissions[0]
+    permission_id, permission_model = permissions[0]
+    from enterprise.saas_services import denied_organizations, module_for_permission
 
 
     grants = UserScopeGrant.objects.filter(
@@ -94,7 +95,7 @@ def eligible_grants(user, permission):
         role__user__isnull=False
     )
 
-    return grants
+    return grants.exclude(organization_id__in=denied_organizations(module_for_permission(app_label, permission_model, codename)))
 
 
 def scoped_organizations(user):

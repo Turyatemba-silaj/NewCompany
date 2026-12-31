@@ -1,0 +1,19 @@
+{% extends "enterprise/platform/base.html" %}{% block content %}
+<h1>Country &amp; currency catalogue</h1>
+<div class="notice">Shared reference entries for all tenants. Codes and metadata are configuration references only; no statutory rates, foreign exchange quotations or operational calculations are activated.</div>
+<div class="panel scroll"><h2>Countries</h2><table><thead><tr><th>Country</th><th>Code</th><th>Default currency</th><th>Time zone</th><th>Language</th><th>Reference</th></tr></thead><tbody>{% for c in countries %}<tr><td>{{ c.name }}</td><td>{{ c.code }}</td><td>{{ c.default_currency_id }}</td><td>{{ c.time_zone }}</td><td>{{ c.language }}</td><td>{{ c.reference }}</td></tr>{% endfor %}</tbody></table></div>
+<div class="panel scroll"><h2>Currencies</h2><table><thead><tr><th>Code</th><th>Name</th><th>Minor units</th><th>Reference</th></tr></thead><tbody>{% for c in currencies %}<tr><td>{{ c.code }}</td><td>{{ c.name }}</td><td>{{ c.minor_units }}</td><td>{{ c.reference }}</td></tr>{% endfor %}</tbody></table></div>
+{% if platform %}<div class="grid"><div class="panel"><h2>Register currency</h2><div class="s360-modal-action"><button type="button" class="s360-modal-trigger" data-s360-open="s360-currency" aria-haspopup="dialog" aria-controls="s360-currency" hidden>Register currency</button></div>
+<dialog id="s360-currency" class="s360-dialog" aria-labelledby="s360-currency-title" open data-auto-open="{% if currency_form.errors %}true{% endif %}">
+<div class="s360-dialog-heading"><h2 id="s360-currency-title">Register currency</h2><button class="s360-dialog-x" type="button" aria-label="Close Register currency" data-s360-close hidden>&times;</button></div>
+<form method="post">
+<div class="s360-dialog-fields">{% csrf_token %}<input type="hidden" name="action" value="currency">{{ currency_form.as_p }}</div>
+<div class="s360-dialog-footer"><button type="button" class="s360-dialog-cancel" data-s360-close hidden>Cancel</button><button type="submit">Register currency</button></div>
+</form></dialog></div><div class="panel"><h2>Register country</h2><div class="s360-modal-action"><button type="button" class="s360-modal-trigger" data-s360-open="s360-country" aria-haspopup="dialog" aria-controls="s360-country" hidden>Register country</button></div>
+<dialog id="s360-country" class="s360-dialog" aria-labelledby="s360-country-title" open data-auto-open="{% if country_form.errors %}true{% endif %}">
+<div class="s360-dialog-heading"><h2 id="s360-country-title">Register country</h2><button class="s360-dialog-x" type="button" aria-label="Close Register country" data-s360-close hidden>&times;</button></div>
+<form method="post">
+<div class="s360-dialog-fields">{% csrf_token %}<input type="hidden" name="action" value="country">{{ country_form.as_p }}</div>
+<div class="s360-dialog-footer"><button type="button" class="s360-dialog-cancel" data-s360-close hidden>Cancel</button><button type="submit">Register country</button></div>
+</form></dialog></div></div>{% endif %}
+{% endblock %}

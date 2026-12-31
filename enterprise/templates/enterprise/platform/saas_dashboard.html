@@ -1,0 +1,18 @@
+{% extends "enterprise/platform/base.html" %}{% block content %}
+<a href="{% url 'mt1_home' %}">Back to Platform Administration</a>
+<h1>Subscriptions &amp; billing</h1>
+<div class="notice">Platform service billing only. No tenant operational invoices, payroll, bank records or general ledger are posted here. Existing legacy subscriptions remain unchanged until explicitly enrolled.</div>
+<div class="panel">
+<h2>Platform billing overview</h2><p class="muted">All recorded subscription invoices and signed receipt evidence through {{ today|date:"d M Y" }}. Separate currency totals; no recognized-revenue or tax determination.</p>
+<div class="scroll"><table><thead><tr><th>Currency</th><th>Invoices</th><th>Billed</th><th>Recorded net receipts</th><th>Outstanding</th><th>Overdue</th></tr></thead><tbody>
+{% for r in totals %}<tr><td><strong>{{ r.currency_id }}</strong></td><td>{{ r.count }}</td><td>{{ r.billed|floatformat:"-4g" }}</td><td>{{ r.paid|floatformat:"-4g" }}</td><td>{{ r.outstanding|floatformat:"-4g" }}</td><td>{{ r.overdue|floatformat:"-4g" }}</td></tr>{% empty %}<tr><td colspan="6">No subscription invoices recorded.</td></tr>{% endfor %}
+</tbody></table></div></div>
+<div class="panel"><h2>Plan catalogue</h2><p class="muted">Publish a distinct version code for any change in pricing, period or entitlements. Published plan versions remain immutable for historical terms.</p>
+{% include "enterprise/platform/saas_modal.html" with modal_id="s360-publish-plan" modal_title="Publish subscription plan" modal_form=plan_form modal_action="plan" modal_help="Use approved commercial prices and actual supporting evidence. Publishing a plan neither invoices tenants nor activates access controls." %}
+<div class="scroll"><table><thead><tr><th>Plan version</th><th>Name</th><th>Price per cycle</th><th>Trial days</th><th>Modules</th></tr></thead><tbody>
+{% for p in plans %}<tr><td><strong>{{ p.code }}</strong></td><td>{{ p.name }}</td><td>{{ p.currency_id }} {{ p.price|floatformat:"-4g" }} / {{ p.get_cycle_display }}</td><td>{{ p.trial_days }}</td><td>{{ p.modules|join:", " }}</td></tr>{% empty %}<tr><td colspan="5">No plans published. Create an approved plan before enrolling tenants.</td></tr>{% endfor %}
+</tbody></table></div></div>
+<div class="panel scroll"><h2>Tenant subscriptions</h2><table><thead><tr><th>Organization</th><th>Service status</th><th>Plan</th><th>Access control</th><th>Service ends before</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ r.org.name }} <span class="muted">{{ r.org.code }}</span></td><td><span class="tag">{{ r.state }}</span></td><td>{{ r.term.plan.code|default:"—" }}</td><td>{% if r.account.enforced %}Enforced{% else %}Monitoring / legacy{% endif %}</td><td>{{ r.term.ends_before|date:"d M Y"|default:"—" }}</td><td>{% if r.org.is_active %}<a class="btn" href="{% url 'mt5_billing' r.org.pk %}">Manage billing</a> <a href="{% url 'mt6_workspace' r.org.pk %}">Automation</a>{% else %}Inactive organization{% endif %}</td></tr>{% empty %}<tr><td colspan="6">No tenants.</td></tr>{% endfor %}
+</tbody></table><p>{% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Previous</a> · {% endif %}Page {{ page.number }} of {{ page.paginator.num_pages }}{% if page.has_next %} · <a href="?page={{ page.next_page_number }}">Next</a>{% endif %}</p></div>
+{% endblock %}

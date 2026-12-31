@@ -1,0 +1,70 @@
+<script>
+(function () {
+    "use strict";
+    // Without native dialog support or JavaScript, the original forms remain
+    // open inline at the medium width, so nothing becomes inaccessible.
+    if (typeof HTMLDialogElement === "undefined" ||
+        typeof HTMLDialogElement.prototype.showModal !== "function") return;
+    const dialogs = Array.from(document.querySelectorAll("dialog.s360-dialog"));
+    const triggers = Array.from(document.querySelectorAll("[data-s360-open]"));
+    const byId = new Map(dialogs.map(d => [d.id, d]));
+    const triggerById = new Map(triggers.map(t => [t.dataset.s360Open, t]));
+    let active = null;
+    let returnFocus = null;
+    function normalizeIds(dialog) {
+        // Django forms on a shared page can generate the same id (e.g. id_reason).
+        // Scope labels, help and error references to each dialog. Names are unmodified.
+        const form = dialog.querySelector("form");
+        if (!form) return;
+        const ids = new Map();
+        form.querySelectorAll("[id]").forEach(el => {
+            if (el.id.startsWith(dialog.id + "-")) return;
+            const old = el.id;
+            const next = dialog.id + "-" + old;
+            ids.set(old, next);
+            el.id = next;
+        });
+        form.querySelectorAll("[for], [aria-describedby], [aria-labelledby], [aria-errormessage], [list]").forEach(el => {
+            ["for", "aria-describedby", "aria-labelledby", "aria-errormessage", "list"].forEach(attr => {
+                if (!el.hasAttribute(attr)) return;
+                el.setAttribute(attr, el.getAttribute(attr).split(/\s+/).map(id => ids.get(id) || id).join(" "));
+            });
+        });
+    }
+    function launch(dialog, trigger) {
+        if (!dialog || active) return;
+        if (dialog.open) dialog.close();
+        dialog.showModal();
+        active = dialog;
+        returnFocus = trigger || triggerById.get(dialog.id);
+        document.documentElement.classList.add("s360-modal-active");
+        const field = dialog.querySelector('[aria-invalid="true"]:not([type="hidden"])') || dialog.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])');
+        if (field) field.focus();
+        else dialog.querySelector("[data-s360-close]").focus();
+    }
+    dialogs.forEach(dialog => {
+        normalizeIds(dialog);
+        // Remove the fallback open state without generating a queued close event.
+        dialog.removeAttribute("open");
+        dialog.querySelectorAll("[data-s360-close]").forEach(button => {
+            button.hidden = false;
+            button.addEventListener("click", () => dialog.close());
+        });
+        dialog.addEventListener("close", () => {
+            if (active !== dialog) return;
+            active = null;
+            document.documentElement.classList.remove("s360-modal-active");
+            if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+            returnFocus = null;
+        });
+    });
+    triggers.forEach(trigger => {
+        if (!byId.has(trigger.dataset.s360Open)) return;
+        trigger.hidden = false;
+        trigger.addEventListener("click", () => launch(byId.get(trigger.dataset.s360Open), trigger));
+    });
+    // Bound Django forms stay populated and reopen when server-side validation fails.
+    const invalid = dialogs.find(dialog => dialog.dataset.autoOpen === "true");
+    if (invalid) launch(invalid, triggerById.get(invalid.id));
+}());
+</script>

@@ -1,0 +1,162 @@
+{% load secure360_report_presentation %}
+{% if report %}{% standard_report_presentation report as p %}{% endif %}
+<style>
+.s360-report{--r-navy:#0f2f66;--r-ink:#172b43;--r-muted:#54677b;--r-line:#d7e0ea;--r-soft:#f3f6fa;--r-teal:#0f766e;--r-white:#fff;max-width:1520px;margin:0 auto;color:var(--r-ink);font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;min-width:0}
+.s360-report *{box-sizing:border-box}.s360-report h1,.s360-report h2,.s360-report h3,.s360-report p{margin:0}
+.s360-report h1{font-size:clamp(22px,2.3vw,32px);line-height:1.18;font-weight:750;letter-spacing:-.6px;overflow-wrap:anywhere}
+.s360-report h2{font-size:18px;line-height:1.25;font-weight:700}.s360-report h3{font-size:14px;font-weight:700;line-height:1.4}
+.s360-report .r-muted{color:var(--r-muted);font-size:12px}.s360-report .r-card{background:#fff;border:1px solid var(--r-line);border-radius:9px;min-width:0;margin:16px 0}
+.s360-report .r-pad{padding:20px}.s360-report .r-titlebar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:14px;align-items:center;margin-bottom:14px}
+.s360-report .r-identity{color:#fff;background:var(--r-navy);border-radius:9px 9px 0 0;padding:24px 24px 20px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:start;position:relative;border-bottom:4px solid #20a397}
+.s360-report .r-identity .r-brand{font-size:12px;font-weight:800;letter-spacing:1.1px;color:#d0e3f4;margin-bottom:8px}
+.s360-report .r-identity .r-area{font-size:13px;color:#c7d9ec;margin-top:7px}.s360-report .r-audit{padding:6px 9px;border:1px solid #aabddb;border-radius:4px;color:#fff;font-size:11px;font-weight:700;white-space:normal;text-align:center;max-width:180px}
+.s360-report .r-meta{display:grid;grid-template-columns:minmax(160px,1.25fr) minmax(170px,1fr) minmax(150px,1fr);gap:12px;margin:0;padding:17px 24px;background:white;border-bottom:1px solid var(--r-line)}
+.s360-report .r-meta dt,.s360-report .r-label{font-size:11px;letter-spacing:.15px;color:var(--r-muted);font-weight:700;margin:0 0 3px}.s360-report .r-meta dd{font-size:13px;font-weight:700;margin:0;overflow-wrap:anywhere}
+.s360-report .r-filters{padding:17px 24px}.s360-report .r-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;align-items:end}
+.s360-report .r-field{min-width:0}.s360-report .r-field label{display:block;font-size:12px;font-weight:700;margin-bottom:5px}
+.s360-report .r-field input,.s360-report .r-field select{font:inherit;color:inherit;min-height:39px;width:100%;border:1px solid #b9c9d9;background:#fff;border-radius:5px;padding:7px 9px;min-width:0}
+.s360-report .r-button{display:inline-flex;justify-content:center;align-items:center;gap:7px;min-height:39px;padding:8px 13px;border:1px solid #bacada;color:var(--r-navy);border-radius:5px;background:#fff;font:inherit;font-weight:700;text-decoration:none;white-space:normal;cursor:pointer;line-height:1.25;text-align:center}
+.s360-report .r-button:hover{background:#edf3f9;color:#0f2f66;text-decoration:none}.s360-report .r-primary{background:var(--r-navy);color:#fff;border-color:var(--r-navy)}.s360-report .r-primary:hover{background:#1b4b8e;color:#fff}.s360-report .r-button:focus-visible,.s360-report input:focus-visible,.s360-report select:focus-visible,.s360-report a:focus-visible,.s360-report summary:focus-visible{outline:3px solid #17877d;outline-offset:2px}
+.s360-report .r-inline-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.s360-report .r-error{color:#991b1b;background:#fff0f0;border-left:4px solid #b91c1c;padding:11px;margin-top:12px}
+.s360-report .r-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:0 0 15px}
+.s360-report .r-kpi{border:1px solid var(--r-line);border-radius:6px;padding:13px 14px;background:#fff;min-width:0;display:flex;flex-direction:column;gap:6px}
+.s360-report .r-kpi .r-kpi-label{color:#42586f;font-size:12px;font-weight:700;line-height:1.35;min-height:32px}
+.s360-report .r-kpi .r-kpi-value{font-size:clamp(18px,1.7vw,24px);line-height:1.3;font-weight:750;font-variant-numeric:tabular-nums;color:var(--r-navy);overflow-wrap:anywhere;letter-spacing:-.35px}
+.s360-report .r-coverage{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--r-line);border-radius:6px;overflow:hidden;background:#fff}
+.s360-report .r-cov{padding:12px 14px;min-width:0;border-right:1px solid var(--r-line)}.s360-report .r-cov:last-child{border-right:0}
+.s360-report .r-cov strong{display:block;font-size:24px;line-height:1.15;margin-bottom:4px;color:var(--r-navy);font-variant-numeric:tabular-nums}
+.s360-report .r-cov span{font-size:11px;font-weight:700;color:var(--r-muted);overflow-wrap:anywhere}
+.s360-report .r-coveragebar{height:9px;width:100%;display:flex;overflow:hidden;border-radius:5px;background:#e5ebf2;margin:12px 0 6px}
+.s360-report .r-bar-a{background:#14796e}.s360-report .r-bar-r{background:#c48422}.s360-report .r-bar-u{background:#8495a8}
+.s360-report .r-status{display:inline-flex;align-items:center;border-radius:4px;padding:3px 7px;font-size:11px;line-height:1.3;font-weight:700;white-space:normal;border:1px solid transparent;align-self:flex-start;max-width:100%}
+.s360-report .r-status-available{color:#146449;background:#e6f4ef;border-color:#cae6da}.s360-report .r-status-restricted{color:#82510b;background:#fff3dc;border-color:#f1d9a7}.s360-report .r-status-unavailable,.s360-report .r-status-unconnected{color:#43566b;background:#edf1f5;border-color:#d9e1ea}
+.s360-report .r-notice{padding:12px 15px;border-left:3px solid #859ab1;background:#f1f5fa;color:#455b72;font-size:12px;line-height:1.55;margin:16px 0}
+.s360-report .r-notice strong{color:var(--r-navy)}
+.s360-report .r-scroll{overflow-x:auto;max-width:100%;border:1px solid var(--r-line);border-radius:6px}
+.s360-report table{border-collapse:collapse;width:100%;font:inherit;font-size:12px;table-layout:fixed;margin:0}
+.s360-report thead th{background:#e8eff7;color:#294569;font-size:11px;text-transform:none;font-weight:750;text-align:left;padding:10px 12px;border-bottom:1px solid #c3d1e1;line-height:1.35;vertical-align:middle}
+.s360-report tbody td{border-bottom:1px solid #e0e7ef;padding:10px 12px;vertical-align:top;overflow-wrap:anywhere;line-height:1.45}
+.s360-report tbody tr:nth-child(even){background:#f8fafc}.s360-report tbody tr:last-child td{border-bottom:0}
+.s360-report .r-table{min-width:700px}.s360-report .r-table col.r-measure{width:32%}.s360-report .r-table col.r-result{width:19%}.s360-report .r-table col.r-state{width:16%}.s360-report .r-table col.r-basis{width:33%}
+.s360-report td.r-num,.s360-report th.r-num{text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.s360-report .r-value{font-weight:750;color:var(--r-navy);font-size:13px}.s360-report .r-source{color:#64748b;font-size:11px;margin-top:3px}
+.s360-report .r-basis{color:#42566a}.s360-report .r-detail{display:block;color:var(--r-muted);font-size:11px;margin-top:4px}
+.s360-report .r-actions-table{min-width:590px}.s360-report .r-actions-table col:nth-child(1){width:25%}.s360-report .r-actions-table col:nth-child(2){width:50%}.s360-report .r-actions-table col:nth-child(3){width:25%}
+.s360-report .r-section-head{padding:16px 20px;display:flex;justify-content:space-between;flex-wrap:wrap;align-items:center;gap:10px;border-bottom:1px solid var(--r-line);border-top:3px solid #174a96;border-radius:8px 8px 0 0}
+.s360-report .r-section-head .r-section-meta{color:var(--r-muted);font-size:11px;margin-top:4px}.s360-report .r-section-content{padding:16px 20px 20px}
+.s360-report .r-subhead{font-size:13px;color:var(--r-navy);margin:4px 0 9px;font-weight:750}.s360-report .r-block+.r-block{margin-top:18px}
+.s360-report .r-index summary{padding:15px 20px;font-weight:700;cursor:pointer;color:var(--r-navy);font-size:14px}
+.s360-report .r-index-list{padding:0 20px 18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:7px}
+.s360-report .r-index-list a{display:flex;justify-content:space-between;align-items:center;gap:6px;text-decoration:none;border:1px solid #dce4ee;border-radius:5px;padding:8px 10px;color:var(--r-navy);font-weight:600}.s360-report .r-index-list a:hover{background:#eef4fa}
+.s360-report .r-index-list .r-muted{font-size:10px;text-align:right;flex-shrink:0}
+.s360-report .r-schedule{min-width:720px}.s360-report .r-schedule td{font-variant-numeric:tabular-nums}
+.s360-report .r-section{scroll-margin-top:16px}
+@media(max-width:760px){.s360-report .r-identity{grid-template-columns:1fr;padding:18px}.s360-report .r-audit{max-width:none;justify-self:start}.s360-report .r-meta{grid-template-columns:1fr;padding:14px 18px;gap:8px}.s360-report .r-filters,.s360-report .r-pad,.s360-report .r-section-head,.s360-report .r-section-content{padding:14px}.s360-report .r-coverage{grid-template-columns:repeat(2,minmax(0,1fr))}.s360-report .r-cov:nth-child(2){border-right:0}.s360-report .r-cov:nth-child(-n+2){border-bottom:1px solid var(--r-line)}.s360-report .r-kpi .r-kpi-label{min-height:0}}
+@media print{ @page{size:A4 landscape;margin:12mm} .app-shell{display:block!important}.app-shell>.sidebar,.top-strip,.s360-report .r-screen-only,.s360-report .r-filters,.s360-report .r-index{display:none!important}.main-area,main{width:100%!important;max-width:none!important;padding:0!important;margin:0!important}.s360-report{font-size:9pt;max-width:none}.s360-report *{-webkit-print-color-adjust:exact;print-color-adjust:exact}.s360-report .r-card{box-shadow:none;border-radius:0}.s360-report .r-scroll{overflow:visible;border-radius:0}.s360-report table{min-width:0!important;width:100%;font-size:8pt}.s360-report thead{display:table-header-group}.s360-report tr{break-inside:avoid}.s360-report .r-section-head,.s360-report .r-subhead{break-after:avoid}.s360-report .r-identity{border-radius:0}.s360-report .r-kpi,.s360-report .r-coverage{break-inside:avoid}.s360-report .r-section{break-inside:auto}}
+</style>
+<section class="s360-report">
+  <div class="r-card" style="margin-top:0">
+    <header class="r-identity">
+      <div><div class="r-brand">SECURE360</div><h1>{% if report %}{{ p.title }}{% else %}{{ page_title }}{% endif %}</h1><p class="r-area">{{ report_area }}</p></div>
+      <div class="r-audit">Management use<br>Not independently audited</div>
+    </header>
+    {% if report %}
+    <dl class="r-meta">
+      <div><dt>Reporting organization</dt><dd>{{ p.organization }}</dd></div>
+      <div><dt>Reporting period</dt><dd>{{ p.start }} – {{ p.end }}</dd></div>
+      <div><dt>Generated</dt><dd>{{ p.generated }}</dd></div>
+    </dl>
+    {% endif %}
+    <div class="r-filters">
+      <form method="get" class="r-form">
+        <div class="r-field"><label for="r-org">Organization</label><select id="r-org" name="organization_id" required><option value="">Select organization</option>
+          {% for org in organizations %}<option value="{{ org.pk }}"{% if selected.pk == org.pk %} selected{% endif %}>{{ org.name }}</option>{% endfor %}
+        </select></div>
+        <div class="r-field"><label for="r-period">Reporting period</label><select id="r-period" name="period">
+          <option value="daily"{% if preset == "daily" %} selected{% endif %}>Today</option>
+          <option value="weekly"{% if preset == "weekly" %} selected{% endif %}>Week to date</option>
+          <option value="monthly"{% if preset == "monthly" %} selected{% endif %}>Month to date</option>
+          <option value="quarterly"{% if preset == "quarterly" %} selected{% endif %}>Quarter to date</option>
+          <option value="annual"{% if preset == "annual" %} selected{% endif %}>Year to date</option>
+          <option value="custom"{% if preset == "custom" %} selected{% endif %}>Custom dates</option>
+        </select></div>
+        <div class="r-field"><label for="r-start">Custom start date</label><input id="r-start" type="date" name="start" value="{{ start }}"></div>
+        <div class="r-field"><label for="r-end">Custom end date</label><input id="r-end" type="date" name="end" value="{{ end }}"></div>
+        {% if report_kind == "finance" %}<div class="r-field"><label for="r-section">Report section</label><select id="r-section" name="section">{% for code,label in choices %}<option value="{{ code }}"{% if section == code %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>{% endif %}
+        <button class="r-button r-primary" type="submit">Generate report</button>
+      </form>
+      {% if error %}<p class="r-error" role="alert">{{ error }}</p>{% endif %}
+      {% if report %}<div class="r-titlebar" style="margin-top:14px;margin-bottom:0">
+        <p class="r-muted">Custom dates apply only when Custom dates is selected.</p>
+        <div class="r-inline-actions">
+          <a class="r-button" href="?organization_id={{ report.organization_id }}&amp;period=custom&amp;start={{ report.start }}&amp;end={{ report.end }}{% if report_kind == "finance" %}&amp;section={{ section }}{% endif %}&amp;format=pdf"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download PDF</a>
+          <a class="r-button" href="?organization_id={{ report.organization_id }}&amp;period=custom&amp;start={{ report.start }}&amp;end={{ report.end }}{% if report_kind == "finance" %}&amp;section={{ section }}{% endif %}&amp;format=xlsx"><i class="bi bi-file-earmark-excel" aria-hidden="true"></i> Export Excel</a>
+        </div></div>{% endif %}
+    </div>
+  </div>
+  {% if report %}
+  <section class="r-card r-pad">
+    <div class="r-titlebar"><h2>{% if report_kind == "finance" %}Financial summary{% else %}Executive summary{% endif %}</h2><span class="r-muted">Amounts and counts from authorized source records</span></div>
+    {% if p.kpis %}<div class="r-overview">
+      {% for kpi in p.kpis %}<div class="r-kpi"><div class="r-kpi-label">{{ kpi.caption }}</div><div class="r-kpi-value">{{ kpi.display }}</div><span class="r-status r-status-{{ kpi.status_class }}">{{ kpi.status }}</span></div>{% endfor %}
+    </div>{% endif %}
+    <h3 style="margin-bottom:10px">Data coverage</h3>
+    <div class="r-coverage">
+      <div class="r-cov"><strong>{{ p.coverage.departments }}</strong><span>{{ p.section_caption }}</span></div>
+      <div class="r-cov"><strong>{{ p.coverage.available }}</strong><span>Available measures</span></div>
+      <div class="r-cov"><strong>{{ p.coverage.restricted }}</strong><span>Restricted measures</span></div>
+      <div class="r-cov"><strong>{{ p.coverage.unconnected }}</strong><span>Unconnected / unavailable</span></div>
+    </div>
+    {% if p.coverage.total %}<div class="r-coveragebar" role="img" aria-label="{{ p.coverage.available }} available, {{ p.coverage.restricted }} restricted, {{ p.coverage.unconnected }} unconnected or unavailable"><div class="r-bar-a" style="width:{{ p.coverage.available_pct }}%"></div><div class="r-bar-r" style="width:{{ p.coverage.restricted_pct }}%"></div><div class="r-bar-u" style="width:{{ p.coverage.unconnected_pct }}%"></div></div><p class="r-muted">Coverage reflects data access and connection status, not performance or audit assurance.</p>{% endif %}
+    <p class="r-notice"><strong>Reporting basis.</strong> {{ p.note }}</p>
+  </section>
+  <section class="r-card r-pad">
+    <div class="r-titlebar"><h2>Management attention</h2><span class="r-muted">{{ p.actions|length }} action trigger{{ p.actions|length|pluralize }}</span></div>
+    {% if p.actions %}<div class="r-scroll"><table class="r-actions-table"><colgroup><col><col><col></colgroup><thead><tr><th scope="col">{% if report_kind == "finance" %}Report section{% else %}Department{% endif %}</th><th scope="col">Recommended action</th><th scope="col" class="r-num">Indicator value</th></tr></thead>
+      <tbody>{% for action in p.actions %}<tr><td><strong>{{ action.department }}</strong></td><td>{{ action.action }}<div class="r-source">{{ action.metric }}</div></td><td class="r-num r-value">{{ action.display }}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}<p class="r-muted">No action triggers identified in available measures. Restricted and unconnected areas have not been assessed.</p>{% endif %}
+  </section>
+  <details class="r-card r-index">
+    <summary>Report contents — {{ p.coverage.departments }} {% if report_kind == "finance" %}section{{ p.coverage.departments|pluralize }}{% else %}department{{ p.coverage.departments|pluralize }}{% endif %}</summary>
+    <nav class="r-index-list" aria-label="Report sections">{% for department in p.sections %}<a href="#{{ department.anchor }}"><span>{{ department.name }}</span><span class="r-muted">{{ department.available }} available</span></a>{% endfor %}
+      {% if p.detail %}<a href="#r-schedule">Source record schedule</a>{% endif %}
+    </nav>
+  </details>
+  {% for department in p.sections %}
+    <section class="r-card r-section" id="{{ department.anchor }}">
+      <header class="r-section-head">
+        <div><h2>{{ department.name }}</h2><p class="r-section-meta">{{ department.available }} available · {{ department.restricted }} restricted · {{ department.unconnected }} unconnected / unavailable</p></div>
+        {% if report_kind == "executive" and department.code == "FIN" %}<a class="r-button r-screen-only" href="{% url 's360_integrated_financial_reports' %}?organization_id={{ report.organization_id }}&amp;period=custom&amp;start={{ report.start }}&amp;end={{ report.end }}">Open financial and accounting reports</a>{% endif %}
+      </header>
+      <div class="r-section-content">
+      {% for block in department.blocks %}<div class="r-block">
+        {% if block.heading %}<h3 class="r-subhead">{{ block.heading }}</h3>{% endif %}
+        <div class="r-scroll"><table class="r-table">
+          <colgroup><col class="r-measure"><col class="r-result"><col class="r-state"><col class="r-basis"></colgroup>
+          <thead><tr><th scope="col">Measure / data source</th><th scope="col" class="r-num">Reported value</th><th scope="col">Availability</th><th scope="col">Reporting basis / limitations</th></tr></thead>
+          <tbody>{% for metric in block.rows %}<tr>
+            <td><strong>{{ metric.label }}</strong><div class="r-source">{{ metric.source }}</div></td>
+            <td class="r-num r-value">{{ metric.display }}</td>
+            <td><span class="r-status r-status-{{ metric.status_class }}">{{ metric.status }}</span></td>
+            <td class="r-basis">{{ metric.basis_display }}{% if metric.detail %}<span class="r-detail">{{ metric.detail }}</span>{% endif %}</td>
+          </tr>{% endfor %}</tbody>
+        </table></div>
+      </div>{% endfor %}
+      </div>
+    </section>
+  {% endfor %}
+  {% if p.detail %}
+  <section class="r-card r-section" id="r-schedule"><header class="r-section-head"><div><h2>Source record schedule</h2>
+    {% if p.detail.status == "Available" %}<p class="r-section-meta">{{ p.detail.display_rows|length }} displayed record{{ p.detail.display_rows|length|pluralize }}</p>{% endif %}</div></header>
+    <div class="r-section-content">
+      {% if p.detail.status != "Available" %}<p class="r-muted">Restricted: existing read permissions are required.</p>
+      {% else %}
+        {% if p.detail.truncated %}<p class="r-notice">First 500 records only. Report totals use the full scoped source.</p>{% endif %}
+        {% if p.detail.display_rows %}<div class="r-scroll"><table class="r-schedule"><thead><tr>{% for header in p.detail.headers %}<th scope="col">{{ header }}</th>{% endfor %}</tr></thead><tbody>
+          {% for record in p.detail.display_rows %}<tr>{% for cell in record %}<td{% if cell.numeric %} class="r-num"{% endif %}>{{ cell.display }}</td>{% endfor %}</tr>{% endfor %}
+        </tbody></table></div>{% else %}<p class="r-muted">No matching source records.</p>{% endif %}
+      {% endif %}
+    </div>
+  </section>{% endif %}
+  {% elif not error %}<div class="r-card r-pad"><p class="r-muted">Select an organization and reporting period to generate the report.</p></div>{% endif %}
+</section>

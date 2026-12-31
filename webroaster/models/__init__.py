@@ -41,3 +41,6 @@ PayrollRun.add_to_class(
     ),
 )
 
+
+# FIN.1 authoritative accounting ledger
+from .fin1 import FinAccount, FinPeriod, FinJournal, FinLine, FinAuditEvidence

@@ -3,7 +3,7 @@
 {% block title %}{{ title }}{% endblock %}
 
 {% block content %}
-<p><a href="{% url 'webroaster:hr_payroll_verify_queue' %}">Review and verify saved attendance (authorized Operations verifiers)</a></p>
+<p><a href="{% url 'webroaster:hr_payroll_verify_queue' %}">Attendance verification queue (authorized Operations reviewers)</a></p>
 <style>
     .roster-page-title {
         display: flex;
@@ -224,42 +224,46 @@
                     <th>Present?</th>
                     <th>Scheduled Guard Absence Reason</th>
                     <th>Attended Guard / Replacement</th>
+                    <th>Verification status</th>
                 </tr>
             </thead>
             <tbody id="roster-body">
                 {% for row in roster_rows %}
                     <tr class="roster-data-row">
                         <td>
+                            {% if row.recordable %}
                             <input type="hidden" name="row_key" value="{{ row.row_key }}">
                             <input type="hidden" name="deployment_id_{{ row.row_key }}" value="{{ row.deployment.pk }}">
                             <input type="hidden" name="scheduled_guard_id_{{ row.row_key }}" value="{{ row.scheduled_guard_id }}">
                             <input type="hidden" name="shift_type_{{ row.row_key }}" value="{{ row.shift_type_value }}">
+                            {% endif %}
                             {{ row.scheduled_guard.employee_number_name }}
                         </td>
                         <td>{{ row.shift_date }}</td>
                         <td>{{ row.shift_type }}</td>
                         <td>
-                            <input type="checkbox" name="present_{{ row.row_key }}" {% if row.present %}checked{% endif %}>
+                            <input type="checkbox" name="present_{{ row.row_key }}" {% if not row.recordable %}disabled{% endif %} {% if row.present %}checked{% endif %}>
                         </td>
                         <td>
-                            <select name="reason_{{ row.row_key }}">
+                            <select name="reason_{{ row.row_key }}" {% if not row.recordable %}disabled{% endif %}>
                                 {% for value, label in absence_reasons %}
                                     <option value="{{ value }}" {% if value == row.reason %}selected{% endif %}>{{ label }}</option>
                                 {% endfor %}
                             </select>
                         </td>
                         <td>
-                            <select name="attended_guard_{{ row.row_key }}" aria-label="Attended Guard / Replacement">
+                            <select name="attended_guard_{{ row.row_key }}" {% if not row.recordable %}disabled{% endif %} aria-label="Attended Guard / Replacement">
                                 <option value="">Scheduled Guard</option>
                                 {% for guard in guard_choices %}
                                     <option value="{{ guard.pk }}" {% if guard.pk|stringformat:"s" == row.attended_guard_id|stringformat:"s" %}selected{% endif %}>{{ guard.employee_number_name }}</option>
                                 {% endfor %}
                             </select>
                         </td>
+                        <td><strong>{{ row.review_status }}</strong>{% if row.review_reason %}<div>{{ row.review_reason }}</div>{% endif %}</td>
                     </tr>
                 {% endfor %}
                 <tr id="empty-roster-row" class="empty-roster">
-                    <td colspan="6">No data available in table</td>
+                    <td colspan="7">No data available in table</td>
                 </tr>
             </tbody>
         </table>
@@ -270,8 +274,8 @@
                 <button id="previous-page" type="button">Previous</button>
                 <button id="next-page" type="button">Next</button>
             </div>
-            {% if roster_rows %}
-                <button class="show-guards-btn" type="submit">Save Attendance</button>
+            {% if has_recordable_rows %}
+                <button class="show-guards-btn" type="submit">Submit for verification</button>
             {% endif %}
         </div>
     </form>

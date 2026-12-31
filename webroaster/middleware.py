@@ -53,6 +53,10 @@ class PasswordExpiryMiddleware:
         user = getattr(request, "user", None)
         if self.should_redirect(request, user):
             return redirect("webroaster:password_expired")
+        from enterprise.platform_guard import gate
+        response = gate(request)
+        if response is not None:
+            return response
         return self.get_response(request)
 
     def should_redirect(self, request, user):
